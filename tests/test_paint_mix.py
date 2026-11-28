@@ -76,7 +76,7 @@ async def test_start_creates_stateless_session_without_secret_or_difficulty():
     state_rows = [row for row in session.added if isinstance(row, WebappGameState)]
     assert len(state_rows) == 1
     assert state_rows[0].game_type == GAME_TYPE_PAINT_MIX
-    assert state_rows[0].max_attempts == 0
+    assert state_rows[0].max_attempts == 1
 
 
 async def test_get_state_returns_paint_view_and_never_guessing_state():

@@ -63,6 +63,18 @@ def _now_ms() -> int:
     """Server epoch milliseconds: the single clock for falling objects."""
     return int(utcnow().timestamp() * 1000)
 
+def _default_max_attempts(game_type: str) -> int:
+    """Return a DB-compatible max_attempts >= 1 for the given game type.
+
+    Stateless games receive 1 so the constraint is never violated; the public
+    view may still render 0 attempts since gameplay is frontend-only.
+    """
+    if game_type == GAME_TYPE_PAINT_MIX:
+        return 1
+    # All other playable types already supply a concrete >= 1 value from their
+    # respective configs, but we guard against a future slip-up.
+    raise ValueError(f"unknown game_type {game_type!r}; cannot compute default max_attempts")
+
 PLAYABLE_GAME_TYPES = frozenset({GAME_TYPE_NUMBER_GUESSING, GAME_TYPE_COLOR_SEQUENCE, GAME_TYPE_REFLEX_RUSH, GAME_TYPE_PERFECT_SECOND, GAME_TYPE_MAZE_RACE, GAME_TYPE_FOCUS_RUSH, GAME_TYPE_PAINT_MIX})
 
 DIFFICULTIES: dict[str, guessing.NumberGuessingConfig] = {
@@ -636,7 +648,7 @@ class MiniappGameService:
                     game_type=GAME_TYPE_PAINT_MIX,
                     difficulty="easy",
                     secret=0,
-                    max_attempts=0,
+                    max_attempts=_default_max_attempts(GAME_TYPE_PAINT_MIX),
                 )
                 return _paint_public_view(state)
             config = _config_for(difficulty)
