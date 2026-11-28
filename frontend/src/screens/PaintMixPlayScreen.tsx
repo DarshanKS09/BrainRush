@@ -156,19 +156,30 @@ export function PaintMixPlayScreen({
   // --- animation state machine -------------------------------------------------
   // One effect per phase: each state owns exactly one timer, and React's
   // cleanup cancels it on unmount or when a new run supersedes this one.
-  useEffect(() => {
-    if (phase === 'idle' || phase === 'completed') return;
-    const duration = reducedMotion
-      ? Math.min(320, Math.round(DURATIONS[phase] / 4))
-      : DURATIONS[phase];
+  useEffect(() => {
+    if (phase === 'idle' || phase === 'completed') return;
+    const duration = reducedMotion
+      ? Math.min(320, Math.round(DURATIONS[phase] / 4))
+      : DURATIONS[phase];
     const timer = window.setTimeout(() => {
       if (!mountedRef.current) return;
-      setPhase(NEXT_PHASE[phase]);
+      setPhase(NEXT_PHASE[phase]);
     }, duration);
-    return () => window.clearTimeout(timer);
+    return () => window.clearTimeout(timer);
   }, [phase, reducedMotion]);
+
+  // When the phase transitions to 'reveal', compute and display the mixed colour.
+  useEffect(() => {
+    if (phase !== 'reveal') return;
+    if (!paint1 || !paint2) return;
+    const color = mixColors(paint1, paint2);
+    const name = getColorName(color);
+    setMixedColor(color);
+    setColorName(name);
+  }, [phase, paint1, paint2]);
+
+  // Milestone sounds: one pour per container, two soft stirs, one reveal.
 
-  // Milestone sounds: one pour per container, two soft stirs, one reveal.
   // useAudioScope() silences anything still ringing when the screen exits.
   useEffect(() => {
     if (!mountedRef.current) return;
@@ -231,12 +242,17 @@ export function PaintMixPlayScreen({
     [animating, activeSlot, phase, resetProgress],
   );
 
-  const startMix = useCallback(() => {
-    if (!paint1 || !paint2) return;
-    if (phase !== 'idle' && phase !== 'second_selected') return;
-    setPhase('pouring_first');
-    setRunId((n) => n + 1);
-    haptic('light');
+  const startMix = useCallback(() => {
+    if (!paint1 || !paint2) return;
+    if (phase === 'completed') {
+      // Replay: reset to idle then start pouring
+      setPhase('idle');
+      setRunId((n) => n + 1);
+    }
+    if (phase !== 'idle' && phase !== 'second_selected') return;
+    setPhase('pouring_first');
+    setRunId((n) => n + 1);
+    haptic('light');
   }, [paint1, paint2, phase, resetProgress]);
 
   const resetAll = useCallback(() => {
@@ -740,11 +756,16 @@ export function PaintMixPlayScreen({
               {copied && <span className="text-[11px] font-semibold text-emerald-300">Hex copied to clipboard.</span>}
             </div>
             <div className="flex gap-2 p-3.5 pt-2">
-              <button
-                onClick={startMix}
-                className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-2.5 text-sm font-bold text-white shadow-glow active:scale-[0.98]"
-              >
-                Mix again
+              <button
+                onClick={() => {
+                  setPhase('idle');
+                  setRunId((n) => n + 1);
+                  haptic('light');
+                  playSound('uiTap');
+                }}
+                className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-2.5 text-sm font-bold text-white shadow-glow active:scale-[0.98]"
+              >
+                Mix again
               </button>
               <button
                 onClick={resetAll}

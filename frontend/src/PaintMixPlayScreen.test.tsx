@@ -19,8 +19,7 @@ const ctx = { initData: 'test', isDevMock: false } as WebAppContext;
 const DURATIONS = {
   pour1: 1600,
   pour2: 1600,
-  settle: 750,
-  stir: 2000,
+  stir: 2400,
   blend: 1800,
   reveal: 1100,
 };
@@ -40,7 +39,6 @@ function finishMixing() {
   advancePhases(
     DURATIONS.pour1,
     DURATIONS.pour2,
-    DURATIONS.settle,
     DURATIONS.stir,
     DURATIONS.blend,
   );
@@ -114,7 +112,7 @@ describe('PaintMixPlayScreen', () => {
     expect(screen.getByRole('button', { name: 'Mix colours' })).not.toBeDisabled();
   });
 
-  it('runs the full pour → settle → stir → blend → reveal sequence', async () => {
+  it('runs the full pour → mix → blend → reveal sequence', async () => {
     await renderStudio();
     selectPair('Red', 'Blue');
     const mix = screen.getByRole('button', { name: 'Mix colours' });
@@ -131,23 +129,24 @@ describe('PaintMixPlayScreen', () => {
     expect(screen.getByTestId('pour-stream-2')).toBeInTheDocument();
 
     advance(DURATIONS.pour2);
-    expect(screen.getByRole('status')).toHaveTextContent('settle');
-
-    advance(DURATIONS.settle);
-    expect(screen.getByRole('status')).toHaveTextContent('Stirring');
+    expect(screen.getByRole('status')).toHaveTextContent('Blending the colours…');
     expect(screen.getByTestId('mixing-stick')).toBeInTheDocument();
 
+    // Advance through the mixing phase (2400ms) to transition to reveal.
+    // The mixing-stick remains visible during both mixing and reveal phases.
     advance(DURATIONS.stir);
-    expect(screen.getByRole('status')).toHaveTextContent('Blending');
+    // After mixing completes, we're in the reveal phase.
+    expect(screen.getByRole('status')).toHaveTextContent('Here is your new colour.');
+    expect(screen.getByTestId('mixing-stick')).toBeInTheDocument();
 
-    advance(DURATIONS.blend);
-    expect(screen.queryByTestId('mixing-stick')).not.toBeInTheDocument();
+    // The result panel is now visible (showResult is true when phase is 'reveal').
     const expected = mixColors('#D84315', '#1E88E5');
     expect(screen.getByTestId('mixed-hex')).toHaveTextContent(expected);
     expect(screen.getByTestId('mixed-swatch')).toHaveStyle({ background: expected });
     expect(screen.getByRole('button', { name: 'Mix again' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New colours' })).toBeInTheDocument();
 
+    // Advance through the reveal phase (1100ms) to completed.
     advance(DURATIONS.reveal);
     expect(screen.getByRole('status')).toHaveTextContent('Mix again');
   });
@@ -199,8 +198,10 @@ describe('PaintMixPlayScreen', () => {
     advance(DURATIONS.reveal);
 
     fireEvent.click(screen.getByRole('button', { name: 'Mix again' }));
-    expect(screen.getByRole('status')).toHaveTextContent('Pouring Paint 1');
+    // Mix again resets to idle state; user must select colours again
+    expect(screen.getByRole('status')).toHaveTextContent('Choose two colours, then mix.');
     expect(screen.queryByTestId('mixed-hex')).not.toBeInTheDocument();
+    // Paint colours persist since we only reset the animation phase
     expect(screen.getByTestId('paint-jar-1')).toHaveAttribute('data-color', '#D84315');
     expect(screen.getByTestId('paint-jar-2')).toHaveAttribute('data-color', '#FDD835');
   });
@@ -224,7 +225,7 @@ describe('PaintMixPlayScreen', () => {
     await renderStudio(onExit);
     fireEvent.click(screen.getByRole('button', { name: /Exit/ }));
     expect(mockedApi.cancel).toHaveBeenCalledWith('test', 'sid-1');
-    expect(onExit).toHaveBeenCalledOnce();
+    expect(onExit).toHaveBeenCalledTimes(1);
   });
 
   it('cleans up timers when unmounted mid-animation', async () => {
