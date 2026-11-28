@@ -10,6 +10,7 @@ const ART: Record<string, { icon: string; gradient: string }> = {
   reaction_test: { icon: '⚡', gradient: 'from-amber-500 to-rose-500' },
   math_challenge: { icon: '➗', gradient: 'from-emerald-500 to-cyan-500' },
   word_puzzle: { icon: '🔤', gradient: 'from-sky-500 to-indigo-500' },
+  paint_mix: { icon: '🖌️', gradient: 'from-rose-400 via-fuchsia-500 to-violet-500' },
 };
 
 export function GameCard({

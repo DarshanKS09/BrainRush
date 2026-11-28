@@ -122,6 +122,7 @@ export function gameTitle(gameType: string): string {
   if (gameType === 'perfect_second') return 'Perfect Second';
   if (gameType === 'maze_race') return 'Maze Race';
   if (gameType === 'focus_rush') return 'Focus Rush';
+  if (gameType === 'paint_mix') return 'Paint Mix';
   return 'Past game';
 }
 
@@ -144,6 +145,7 @@ export function resumeHint(game: {
     return `❤️ ${game.lives ?? 3} · ${game.score ?? 0} pts`;
   if (game.game_type === 'perfect_second')
     return game.target_ms !== undefined ? `🎯 ${formatSeconds(game.target_ms, game.difficulty ?? 'hard')}` : '🎯 ready';
+  if (game.game_type === 'paint_mix') return '🎨 studio';
   return `${game.attempts_left ?? '?'} left`;
 }
 

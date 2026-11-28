@@ -224,6 +224,7 @@ function GameDetailsPanel({
                 math_challenge: '➗',
                 word_puzzle: '🔤',
                 focus_rush: '🎯',
+                paint_mix: '🖌️',
               } as Record<string, string>)[game.id] ?? '🎲'}
             </span>
           </div>

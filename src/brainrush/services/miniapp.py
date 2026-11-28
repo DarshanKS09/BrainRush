@@ -51,6 +51,7 @@ GAME_TYPE_REFLEX_RUSH = "reflex_rush"
 GAME_TYPE_PERFECT_SECOND = perfect.GAME_TYPE
 GAME_TYPE_MAZE_RACE = maze.GAME_TYPE
 GAME_TYPE_FOCUS_RUSH = "focus_rush"
+GAME_TYPE_PAINT_MIX = "paint_mix"
 
 # Sessions left `started` longer than this are dead (app closed, failed
 # submit, lobby exit without cancel): genuinely active games finish in
@@ -62,7 +63,7 @@ def _now_ms() -> int:
     """Server epoch milliseconds: the single clock for falling objects."""
     return int(utcnow().timestamp() * 1000)
 
-PLAYABLE_GAME_TYPES = frozenset({GAME_TYPE_NUMBER_GUESSING, GAME_TYPE_COLOR_SEQUENCE, GAME_TYPE_REFLEX_RUSH, GAME_TYPE_PERFECT_SECOND, GAME_TYPE_MAZE_RACE, GAME_TYPE_FOCUS_RUSH})
+PLAYABLE_GAME_TYPES = frozenset({GAME_TYPE_NUMBER_GUESSING, GAME_TYPE_COLOR_SEQUENCE, GAME_TYPE_REFLEX_RUSH, GAME_TYPE_PERFECT_SECOND, GAME_TYPE_MAZE_RACE, GAME_TYPE_FOCUS_RUSH, GAME_TYPE_PAINT_MIX})
 
 DIFFICULTIES: dict[str, guessing.NumberGuessingConfig] = {
     "easy": guessing.NumberGuessingConfig(max_attempts=15),
@@ -202,6 +203,13 @@ CATALOG = [
         "title": "Word Puzzle",
         "description": "Unscramble the hidden word.",
         "playable": False,
+        "difficulties": [],
+    },
+    {
+        "id": "paint_mix",
+        "title": "Paint Mix",
+        "description": "Relax and mix two paint colors together. Watch them pour, blend, and reveal a new color.",
+        "playable": True,
         "difficulties": [],
     },
 ]
@@ -390,6 +398,26 @@ def _stored_maze_walls(raw: Any) -> list[int]:
     raise ValueError("stored maze state is invalid")
 
 
+def _paint_public_view(state) -> dict:
+    """Minimal started view for the stateless Paint Mix session.
+
+    The browser owns all gameplay (selected colours, animation); the server
+    only needs to confirm that a valid session exists.
+    """
+    return {
+        "session_id": str(state.session_id),
+        "game_type": GAME_TYPE_PAINT_MIX,
+        "difficulty": state.difficulty,
+        "max_attempts": 0,
+        "attempts_used": 0,
+        "attempts_left": 0,
+        "guesses": [],
+        "status": "started",
+        "finished": False,
+        "result": None,
+    }
+
+
 def _active_view(state, service) -> dict | None:
     """Public view for a resumed game, dispatched by game type.
 
@@ -427,6 +455,12 @@ def _active_view(state, service) -> dict | None:
             "finished": False,
             "result": None,
         }
+    if state.game_type == GAME_TYPE_PAINT_MIX:
+        # Paint Mix has no resumable progress: colours and the mixing
+        # animation live only in the client. Never advertise it in the
+        # dashboard's "resume" list (a stale session is simply abandoned by
+        # the next expiry sweep / new start).
+        return None
     return _public_view(state, list(state.guesses or []))
 
 
@@ -550,6 +584,9 @@ class MiniappGameService:
                 raise ValueError(
                     f"difficulty must be one of {sorted(focus_game.FOCUS_DIFFICULTIES)}"
                 )
+        elif game_type == GAME_TYPE_PAINT_MIX:
+            # Relaxing, stateless, no difficulty tiers: ignore the argument.
+            pass
         else:
             _config_for(difficulty)  # fail fast, before any DB work
         async with self.session.begin():
@@ -589,6 +626,19 @@ class MiniappGameService:
                 return await self._start_focus_rush(
                     user_id=user_id, db_row=db_row, difficulty=difficulty
                 )
+            if game_type == GAME_TYPE_PAINT_MIX:
+                # Paint Mix is stateless and frontend-driven: no difficulty,
+                # no secret, no scoring. Create the session row only so the
+                # catalog start flow is satisfied (cancel/expiry still work).
+                state = await self.states.create(
+                    user_id=user_id,
+                    session_id=db_row.id,
+                    game_type=GAME_TYPE_PAINT_MIX,
+                    difficulty="easy",
+                    secret=0,
+                    max_attempts=0,
+                )
+                return _paint_public_view(state)
             config = _config_for(difficulty)
             secret = guessing.roll_secret(config)
             state = await self.states.create(
@@ -1551,6 +1601,10 @@ class MiniappGameService:
                     return await self._focus_advance_locked(
                         state, data, _now_ms()
                     )
+                if state.game_type == GAME_TYPE_PAINT_MIX:
+                    # Stateless client-side experience: never fall through to
+                    # the number-guessing view for this session.
+                    return _paint_public_view(state)
                 return _public_view(state, list(state.guesses or []))
             return await self._replay_or_missing(session_id, user_id)
 

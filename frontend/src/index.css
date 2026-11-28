@@ -45,7 +45,11 @@ body {
   .animate-pop,
   .animate-pulseWin,
   .focus-target-popup,
-  .focus-target-card {
+  .focus-target-card,
+  .paint-stream,
+  .paint-stick,
+  .paint-stick--stir,
+  .paint-reveal-glow {
     animation: none !important;
     transition: none !important;
   }
@@ -79,6 +83,56 @@ body {
   0% { transform: scale(0.86); }
   55% { transform: scale(1.05); }
   100% { transform: scale(1); }
+}
+
+/* --- Paint Mix ------------------------------------------------------------
+   Lightweight SVG/CSS animation only: no canvas loop, no per-frame React
+   state. Timers drive the phase machine; CSS only paints the motion. */
+.paint-stream {
+  stroke-dasharray: 5 9;
+  animation: paint-flow 520ms linear infinite;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
+}
+@keyframes paint-flow {
+  from { stroke-dashoffset: 28; }
+  to { stroke-dashoffset: 0; }
+}
+
+/* The blended paint fades in progressively while the stick works. */
+.paint-blend {
+  opacity: 0;
+  transition-property: opacity;
+  transition-timing-function: ease-in-out;
+}
+.paint-blend.is-mixing {
+  opacity: 1;
+}
+
+.paint-stick {
+  transform-box: view-box;
+  transform-origin: 180px 88px;
+  animation: paint-stick-enter 420ms ease-out both;
+}
+.paint-stick--stir {
+  animation:
+    paint-stick-enter 420ms ease-out both,
+    paint-stir 900ms ease-in-out 420ms infinite;
+}
+@keyframes paint-stick-enter {
+  from { transform: translateY(-46px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes paint-stir {
+  0%, 100% { transform: rotate(-7deg) translateX(-3px); }
+  50% { transform: rotate(8deg) translateX(3px); }
+}
+
+.paint-reveal-glow {
+  animation: paint-glow 1600ms ease-out both;
+}
+@keyframes paint-glow {
+  from { opacity: 0; transform: scale(0.82); transform-origin: 180px 196px; }
+  to { opacity: 0.18; transform: scale(1); transform-origin: 180px 196px; }
 }
 
 /* Thin scrollbars for history lists */

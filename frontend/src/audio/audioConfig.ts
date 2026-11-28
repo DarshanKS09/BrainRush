@@ -33,7 +33,10 @@ export type SoundName =
   | 'colorRed'
   | 'colorGreen'
   | 'colorBlue'
-  | 'colorYellow';
+  | 'colorYellow'
+  | 'paintPour'
+  | 'paintStir'
+  | 'paintReveal';
 
 export interface ToneSpec {
   /** Starting frequency in Hz. */
@@ -285,6 +288,30 @@ export const SOUNDS: Record<SoundName, SoundSpec> = {
     tones: [{ freq: 523.25, dur: 0.28, type: 'sine', gain: 0.42 }],
     level: 0.4,
     minGapMs: 60,
+  },
+
+  // --- Paint Mix (relaxing, non-competitive) -------------------------------
+  paintPour: {
+    tones: [{ freq: 110, dur: 1.2, type: 'sine', gain: 0.18 }],
+    noises: [{ dur: 1.2, gain: 0.22, filter: 400, q: 0.7 }],
+    level: 0.3,
+    minGapMs: 200,
+  },
+  paintStir: {
+    tones: [{ freq: 220, dur: 0.15, type: 'sine', gain: 0.2 }],
+    noises: [{ dur: 0.12, gain: 0.14, filter: 3000, q: 1.0 }],
+    level: 0.28,
+    minGapMs: 60,
+  },
+  paintReveal: {
+    tones: [
+      { freq: 523.25, dur: 0.12, type: 'sine', gain: 0.4 },
+      { freq: 659.25, dur: 0.12, type: 'sine', gain: 0.42, delay: 0.08 },
+      { freq: 783.99, dur: 0.16, type: 'sine', gain: 0.44, delay: 0.16 },
+      { freq: 1046.5, dur: 0.3, type: 'sine', gain: 0.46, delay: 0.24 },
+    ],
+    level: 0.38,
+    minGapMs: 800,
   },
 };
 

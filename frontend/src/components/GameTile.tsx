@@ -105,6 +105,16 @@ function FocusRushIcon({ className }: IconProps) {
   );
 }
 
+function PaintMixIcon({ className }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3c-2.5 2.5-4 5-4 7.5a4 4 0 0 0 8 0C16 8 14.5 5.5 12 3z"/>
+      <path d="M10 14.5c0 2.5 2 4 4.5 4 2 0 3.5-1 4.5-2.5"/>
+      <circle cx="18.5" cy="19" r="1.4" fill="currentColor" stroke="none"/>
+    </svg>
+  );
+}
+
 const GAME_ICONS: Record<string, React.ComponentType<IconProps>> = {
   number_guessing: NumberGuessingIcon,
   color_sequence: ColorSequenceIcon,
@@ -116,6 +126,7 @@ const GAME_ICONS: Record<string, React.ComponentType<IconProps>> = {
   math_challenge: MathChallengeIcon,
   word_puzzle: WordPuzzleIcon,
   focus_rush: FocusRushIcon,
+  paint_mix: PaintMixIcon,
 };
 
 function DefaultIcon({ className }: IconProps) {
