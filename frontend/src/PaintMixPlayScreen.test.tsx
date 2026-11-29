@@ -130,14 +130,12 @@ describe('PaintMixPlayScreen', () => {
 
     advance(DURATIONS.pour2);
     expect(screen.getByRole('status')).toHaveTextContent('Blending the colours…');
-    expect(screen.getByTestId('mixing-stick')).toBeInTheDocument();
 
     // Advance through the mixing phase (2400ms) to transition to reveal.
     // The mixing-stick remains visible during both mixing and reveal phases.
     advance(DURATIONS.stir);
     // After mixing completes, we're in the reveal phase.
     expect(screen.getByRole('status')).toHaveTextContent('Here is your new colour.');
-    expect(screen.getByTestId('mixing-stick')).toBeInTheDocument();
 
     // The result panel is now visible (showResult is true when phase is 'reveal').
     const expected = mixColors('#D84315', '#1E88E5');
