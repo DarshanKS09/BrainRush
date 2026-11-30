@@ -49,6 +49,7 @@ body {
   .paint-stream,
   .paint-stick,
   .paint-stick--stir,
+  .paint-blend-swatch,
   .paint-reveal-glow {
     animation: none !important;
     transition: none !important;
@@ -108,23 +109,41 @@ body {
   opacity: 1;
 }
 
+/* Each intermediate blend swatch fades in over the previous one, so the paint
+   visibly steps through several colours and settles on the exact mix. */
+.paint-blend-swatch {
+  opacity: 1;
+  animation: paint-swatch-in 900ms ease-in-out both;
+}
+@keyframes paint-swatch-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 .paint-stick {
   transform-box: view-box;
-  transform-origin: 180px 88px;
+  /* Pivot at the tip in the paint, so tilting swings the handle. */
+  transform-origin: 180px 206px;
   animation: paint-stick-enter 420ms ease-out both;
 }
 .paint-stick--stir {
   animation:
     paint-stick-enter 420ms ease-out both,
-    paint-stir 900ms ease-in-out 420ms infinite;
+    paint-stir 1700ms linear 420ms infinite;
 }
 @keyframes paint-stick-enter {
   from { transform: translateY(-46px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
+/* A full circular stir: the handle arcs one way, leans through the middle and
+   comes back, with a vertical bob a quarter-cycle ahead of the lean, so the top
+   of the stick traces a continuous circle rather than a short wiggle. */
 @keyframes paint-stir {
-  0%, 100% { transform: rotate(-7deg) translateX(-3px); }
-  50% { transform: rotate(8deg) translateX(3px); }
+  0% { transform: rotate(-11deg) translateY(2px); }
+  25% { transform: rotate(0deg) translateY(-2.5px); }
+  50% { transform: rotate(11deg) translateY(2px); }
+  75% { transform: rotate(0deg) translateY(-2.5px); }
+  100% { transform: rotate(-11deg) translateY(2px); }
 }
 
 .paint-reveal-glow {

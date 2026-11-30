@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PaintMixPlayScreen } from './screens/PaintMixPlayScreen';
 import { api } from './api';
-import { mixColors } from './colorMixing';
+import { getColorName, mixColors } from './colorMixing';
 import type { WebAppContext } from './telegram';
 
 vi.mock('./api', async (importOriginal) => {
@@ -19,7 +19,7 @@ const ctx = { initData: 'test', isDevMock: false } as WebAppContext;
 const DURATIONS = {
   pour1: 1600,
   pour2: 1600,
-  stir: 2400,
+  stir: 3400,
   blend: 1800,
   reveal: 1100,
 };
@@ -139,8 +139,8 @@ describe('PaintMixPlayScreen', () => {
 
     // The result panel is now visible (showResult is true when phase is 'reveal').
     const expected = mixColors('#D84315', '#1E88E5');
-    expect(screen.getByTestId('mixed-hex')).toHaveTextContent(expected);
     expect(screen.getByTestId('mixed-swatch')).toHaveStyle({ background: expected });
+    expect(screen.getByText('Your mixed colour')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Mix again' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New colours' })).toBeInTheDocument();
 
@@ -149,7 +149,31 @@ describe('PaintMixPlayScreen', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Mix again');
   });
 
-  it('copies the final hex and confirms it', async () => {
+  it('steps through intermediate colours while stirring and lands on the exact mix', async () => {
+    await renderStudio();
+    selectPair('Red', 'Blue');
+    fireEvent.click(screen.getByRole('button', { name: 'Mix colours' }));
+    advancePhases(DURATIONS.pour1, DURATIONS.pour2);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Blending the colours');
+    expect(screen.getByTestId('mixing-stick')).toBeInTheDocument();
+
+    const expected = mixColors('#D84315', '#1E88E5');
+    const stages = [0, 1, 2, 3].map((i) => screen.getByTestId(`palette-stage-${i}`).getAttribute('fill'));
+    // More than one in-between colour is shown, and none is already the final.
+    expect(new Set(stages).size).toBeGreaterThan(1);
+    expect(stages).not.toContain(expected);
+    // The settling layer is the exact colourMixing result.
+    expect(screen.getByTestId('palette-mixed')).toHaveAttribute('fill', expected);
+
+    advance(DURATIONS.stir);
+    // Reveal: colour named at the vessel, no blur/dim over the background.
+    expect(screen.getByTestId('mixed-colour-name')).toHaveTextContent(getColorName(expected) ?? '');
+    expect(document.querySelector('.backdrop-blur-sm')).toBeNull();
+    expect(screen.queryByTestId('mixed-hex')).not.toBeInTheDocument();
+  });
+
+  it('copies the final colour name and confirms it', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(window.navigator, 'clipboard', {
       value: { writeText },
@@ -160,17 +184,18 @@ describe('PaintMixPlayScreen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mix colours' }));
     finishMixing();
 
-    const hex = screen.getByTestId('mixed-hex').textContent ?? '';
-    fireEvent.click(screen.getByRole('button', { name: 'Copy hex colour code' }));
+    const colourName = screen.getByText('Your mixed colour').nextElementSibling?.textContent ?? '';
+    // colour name is in the h2 after 'Your mixed colour' paragraph
+    fireEvent.click(screen.getByRole('button', { name: 'Copy colour name' }));
     await act(async () => {});
 
-    expect(writeText).toHaveBeenCalledWith(hex);
-    expect(screen.getByRole('button', { name: 'Copy hex colour code' })).toHaveTextContent('Copied!');
-    expect(screen.getByText('Hex copied to clipboard.')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(colourName);
+    expect(screen.getByRole('button', { name: 'Copy colour name' })).toHaveTextContent('Copied!');
+    expect(screen.queryByText('Hex copied to clipboard.')).not.toBeInTheDocument();
 
     // Feedback auto-clears after the confirmation window.
     advance(1800);
-    expect(screen.getByRole('button', { name: 'Copy hex colour code' })).toHaveTextContent('Copy');
+    expect(screen.getByRole('button', { name: 'Copy colour name' })).toHaveTextContent('Copy');
   });
 
   it('survives a blocked clipboard without breaking the screen', async () => {
@@ -182,7 +207,7 @@ describe('PaintMixPlayScreen', () => {
     selectPair('Red', 'Yellow');
     fireEvent.click(screen.getByRole('button', { name: 'Mix colours' }));
     finishMixing();
-    fireEvent.click(screen.getByRole('button', { name: 'Copy hex colour code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy colour name' }));
     await act(async () => {});
     expect(screen.getByRole('alert')).toHaveTextContent('Copy blocked');
     expect(screen.getByRole('button', { name: 'Mix again' })).toBeInTheDocument();
