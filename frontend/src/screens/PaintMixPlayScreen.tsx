@@ -135,7 +135,8 @@ function standardMixName(a: string, b: string, fallback: string | null): string 
     'brown+black': 'Dark Brown', 'grey+white': 'Light Grey', 'grey+black': 'Dark Grey',
     'teal+white': 'Light Teal', 'teal+blue': 'Blue Teal', 'navy+red': 'Deep Purple',
     'navy+yellow': 'Olive', 'crimson+yellow': 'Warm Orange',
-    'crimson+green': 'Muted Brown', 'magenta+blue': 'Violet', 'magenta+red': 'Magenta-Rose',
+    'crimson+green': 'Muted Brown',
+    'magenta+blue': 'Violet', 'magenta+red': 'Magenta-Rose',
     'lime+blue': 'Muted Teal', 'lime+red': 'Muted Orange',
     'golden+blue': 'Muted Green', 'golden+green': 'Olive',
   };
@@ -567,6 +568,34 @@ export function PaintMixPlayScreen({
               active={activeSlot === 2}
               empty={!jar2Paint}
             />
+          </g>
+
+          {/* Selected paint names sit directly beneath their jars, then merge toward the blender during mixing. */}
+          <g aria-hidden="true">
+            <text
+              data-testid="paint-label-1"
+              x="73"
+              y="222"
+              textAnchor="middle"
+              className={phase === 'mixing' || phase === 'reveal' || phase === 'completed' ? 'paint-label paint-label--merge-1' : 'paint-label'}
+              fill="#ffffff"
+              fontSize="11"
+              fontWeight="700"
+            >
+              {paint1 ? (PALETTE.find((p) => p.hex.toLowerCase() === paint1.toLowerCase())?.name ?? 'Custom Paint') : ''}
+            </text>
+            <text
+              data-testid="paint-label-2"
+              x="289"
+              y="222"
+              textAnchor="middle"
+              className={phase === 'mixing' || phase === 'reveal' || phase === 'completed' ? 'paint-label paint-label--merge-2' : 'paint-label'}
+              fill="#ffffff"
+              fontSize="11"
+              fontWeight="700"
+            >
+              {paint2 ? (PALETTE.find((p) => p.hex.toLowerCase() === paint2.toLowerCase())?.name ?? 'Custom Paint') : ''}
+            </text>
           </g>
 
           {/* The blender blades are shown in the jar; no stirring stick. */}

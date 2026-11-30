@@ -50,6 +50,7 @@ body {
   .focus-target-card,
   .paint-stream,
   .paint-blender-blades,
+  .paint-label,
   .paint-blender-lid,
   .paint-blend-swatch,
   .paint-reveal-glow,
@@ -157,16 +158,45 @@ body {
   }
 }
 
-/* Blade rotation is applied to a nested SVG group whose origin is the blade hub. */
+/* Horizontal-plane rotor: spin around the blender's upright shaft, viewed with perspective. */
 .paint-blender-blades {
   transform-box: fill-box;
   transform-origin: 50% 50%;
-  animation: blender-rotate 650ms linear infinite;
+  transform-style: preserve-3d;
+  animation: blender-horizontal-spin 650ms linear infinite;
 }
 
-@keyframes blender-rotate {
+@keyframes blender-horizontal-spin {
   to {
-    transform: rotate(360deg);
+    transform: perspective(70px) rotateY(360deg);
+  }
+}
+
+/* Paint names beneath each jar; during mixing they glide together and fade. */
+.paint-label {
+  opacity: 1;
+  transition: opacity 180ms ease;
+}
+
+.paint-label--merge-1 {
+  animation: paint-label-merge-1 800ms ease-in forwards;
+}
+
+.paint-label--merge-2 {
+  animation: paint-label-merge-2 800ms ease-in forwards;
+}
+
+@keyframes paint-label-merge-1 {
+  to {
+    transform: translate(107px, -18px) scale(.75);
+    opacity: 0;
+  }
+}
+
+@keyframes paint-label-merge-2 {
+  to {
+    transform: translate(-109px, -18px) scale(.75);
+    opacity: 0;
   }
 }
 
