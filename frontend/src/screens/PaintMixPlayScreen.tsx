@@ -46,8 +46,8 @@ const PALETTE: readonly Paint[] = [
 const DURATIONS: Record<Exclude<PaintPhase, 'idle' | 'completed'>, number> = {
   first_selected: 800,
   second_selected: 800,
-  pouring_first: 4000,
-  pouring_second: 4000,
+  pouring_first: 4800,
+  pouring_second: 4800,
   mixing: 8000,
   reveal: 1100,
 };
@@ -62,7 +62,7 @@ const NEXT_PHASE: Record<Exclude<PaintPhase, 'idle' | 'completed'>, PaintPhase> 
 };
 
 /** Stagger between intermediate blend swatches (ms) while stirring. */
-const BLEND_STAGE_DELAY = 500;
+const BLEND_STAGE_DELAY = 650;
 
 const PHASE_STATUS: Record<PaintPhase, string> = {
   idle: 'Choose two colours, then mix.',
@@ -410,7 +410,7 @@ export function PaintMixPlayScreen({
               <path d="M50 122 Q50 114 58 114 H88 Q96 114 96 122 V188 Q96 202 82 202 H64 Q50 202 50 188 Z" />
             </clipPath>
             <clipPath id={`${uid}-palette-clip`}>
-              <path d="M126 178 Q112 170 116 158 Q120 148 140 146 H220 Q240 148 244 158 Q248 170 234 178 L228 214 Q225 232 206 236 H154 Q135 232 132 214 Z" />
+              <path d="M146 126 Q146 119 154 119 H204 Q212 119 212 126 V199 Q212 211 201 214 H157 Q146 211 146 199 Z" />
             </clipPath>
           </defs>
 
@@ -424,76 +424,46 @@ export function PaintMixPlayScreen({
             strokeLinecap="round"
           />
 
-          {/* --- central mixing palette --- */}
-          <g>
-            <path
-              d="M126 178 Q112 170 116 158 Q120 148 140 146 H220 Q240 148 244 158 Q248 170 234 178 L228 214 Q225 232 206 236 H154 Q135 232 132 214 Z"
-              fill={`url(#${uid}-palette)`}
-              stroke="#ffffff"
-              strokeOpacity="0.28"
-              strokeWidth="1.4"
-            />
+          {/* --- central electric-blender vessel --- */}
+          <g data-testid="paint-blender">
+            {/* transparent blender jar */}
+            <path d="M146 126 Q146 119 154 119 H204 Q212 119 212 126 V199 Q212 211 201 214 H157 Q146 211 146 199 Z"
+              fill={`url(#${uid}-glass)`} stroke="#cbd5e1" strokeOpacity="0.55" strokeWidth="2" />
+            {/* handle */}
+            <path d="M212 143 H222 Q232 143 232 154 V179 Q232 190 222 190 H212"
+              fill="none" stroke="#cbd5e1" strokeOpacity="0.65" strokeWidth="7" strokeLinecap="round" />
             <g clipPath={`url(#${uid}-palette-clip)`} key={runId}>
-              {/* two distinct paints, still visible while they pour */}
-              <g
-                className="paint-layer"
-                style={{
-                  opacity: jar1Paint ? (isMixing ? 0.4 : 1) : 0,
-                  transform: jar1Paint ? 'none' : 'translateY(14px)',
-                  transition: 'opacity 1800ms ease-in-out, transform 700ms ease-out',
-                }}
-              >
-                <ellipse cx="156" cy="210" rx="34" ry="22" fill={jar1Paint ?? 'transparent'} />
-                <ellipse cx="150" cy="201" rx="18" ry="6" fill="#ffffff" opacity="0.18" />
+              {/* Paint is hidden until the pouring sequence begins. */}
+              <g className="paint-layer" style={{ opacity: phase === 'pouring_first' || phase === 'pouring_second' || isMixing ? (isMixing ? 0.35 : 1) : 0, transition: 'opacity 1200ms ease-in-out' }}>
+                <ellipse cx="166" cy="204" rx="27" ry="20" fill={jar1Paint ?? 'transparent'} />
+                <ellipse cx="194" cy="204" rx="27" ry="20" fill={jar2Paint ?? 'transparent'} />
               </g>
-              <g
-                className="paint-layer"
-                style={{
-                  opacity: jar2Paint ? (isMixing ? 0.4 : 1) : 0,
-                  transform: jar2Paint ? 'none' : 'translateY(14px)',
-                  transition: 'opacity 1800ms ease-in-out, transform 700ms ease-out',
-                }}
-              >
-                <ellipse cx="205" cy="210" rx="34" ry="22" fill={jar2Paint ?? 'transparent'} />
-                <ellipse cx="211" cy="201" rx="18" ry="6" fill="#ffffff" opacity="0.18" />
-              </g>
-
-              {/* Staged blend: each layer fades in over the last, so the paint
-                  visibly steps through intermediate colours while the stick
-                  works, then settles on the exact mixed colour. */}
-              {isMixing &&
-                mixStages.map((stage, index) => (
-                  <ellipse
-                    key={`${runId}-${index}`}
-                    data-testid={
-                      index === mixStages.length - 1 ? 'palette-mixed' : `palette-stage-${index}`
-                    }
-                    cx="180"
-                    cy="210"
-                    rx="66"
-                    ry="34"
-                    fill={stage}
-                    className="paint-blend-swatch"
-                    style={{ animationDelay: `${index * BLEND_STAGE_DELAY}ms` }}
-                  />
-                ))}
+              {isMixing && mixStages.map((stage, index) => (
+                <ellipse key={`${runId}-${index}`} data-testid={index === mixStages.length - 1 ? 'palette-mixed' : `palette-stage-${index}`}
+                  cx="180" cy="202" rx="34" ry="24" fill={stage} className="paint-blend-swatch" style={{ animationDelay: `${index * BLEND_STAGE_DELAY}ms` }} />
+              ))}
             </g>
-
-            {/* palette rim highlight + reveal glow */}
-            <path
-              d="M126 178 Q112 170 116 158 Q120 148 140 146 H220 Q240 148 244 158 Q248 170 234 178"
-              fill="none"
-              stroke={`url(#${uid}-rim)`}
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
+            {/* simple lid and collar */}
+            <rect x="142" y="112" width="74" height="10" rx="3" fill="#64748b" stroke="#cbd5e1" strokeWidth="1.2" />
+            <rect x="166" y="106" width="26" height="7" rx="2" fill="#94a3b8" />
+            {/* blender blade assembly, animated only while mixing */}
+            <g data-testid="blender-blades" className={phase === 'mixing' ? 'paint-blender-blades' : ''} transform="translate(180 207)">
+              <circle r="4" fill="#cbd5e1" stroke="#64748b" strokeWidth="1" />
+              <path d="M0 -3 L23 -7 Q27 -5 21 1 L2 2 Z M0 3 L-23 7 Q-27 5 -21 -1 L-2 -2 Z" fill="#cbd5e1" stroke="#64748b" strokeWidth="0.6" />
+            </g>
+            {/* motor base */}
+            <path d="M151 216 Q151 211 159 211 H201 Q209 211 209 216 L204 239 Q202 244 195 244 H165 Q158 244 156 239 Z" fill="#64748b" stroke="#cbd5e1" strokeOpacity="0.65" strokeWidth="1.5" />
+            <path d="M158 220 H202 L199 234 H161 Z" fill="#334155" />
+            <circle cx="180" cy="229" r="5" fill="#0f172a" stroke="#94a3b8" strokeWidth="1.2" />
+            <circle cx="180" cy="229" r="2" fill="#22d3ee" />
+            <path d="M155 216 H205" stroke="#e2e8f0" strokeOpacity="0.55" strokeWidth="2" />
           </g>
 
           {/* --- pour streams --- */}
           {phase === 'pouring_first' && jar1Paint && (
             <path
               data-testid="pour-stream-1"
-              d="M104 132 C120 150 132 162 150 180"
+              d="M104 132 C126 152 142 166 166 190"
               fill="none"
               stroke={jar1Paint}
               strokeWidth="10"
@@ -504,7 +474,7 @@ export function PaintMixPlayScreen({
           {phase === 'pouring_second' && jar2Paint && (
             <path
               data-testid="pour-stream-2"
-              d="M256 132 C240 150 228 162 210 180"
+              d="M256 132 C234 152 218 166 194 190"
               fill="none"
               stroke={jar2Paint}
               strokeWidth="10"
@@ -561,27 +531,7 @@ export function PaintMixPlayScreen({
             />
           </g>
 
-          {/* --- mixing stick: enters, stirs, then leaves --- */}
-          {(phase === 'mixing' || phase === 'reveal') && (
-            <g
-              data-testid="mixing-stick"
-              className={phase === 'mixing' ? 'paint-stick paint-stick--stir' : 'paint-stick'}
-            >
-              <rect
-                x="176"
-                y="88"
-                width="9"
-                height="118"
-                rx="4.5"
-                fill={`url(#${uid}-wood)`}
-                stroke="#4b2e1a"
-                strokeOpacity="0.55"
-                strokeWidth="1"
-              />
-              <ellipse cx="180.5" cy="92" rx="7" ry="4" fill="#f1d3b3" opacity="0.7" />
-              <ellipse cx="180.5" cy="204" rx="6" ry="3" fill="#000000" opacity="0.18" />
-            </g>
-          )}
+          {/* The blender blades are shown in the jar; no stirring stick. */}
         </svg>
 
         {/* the mixed colour is named right at the vessel, not in a panel */}
@@ -622,8 +572,8 @@ export function PaintMixPlayScreen({
               aria-pressed={active}
               aria-label={`Paint ${slot} container${color ? `, ${getColorName(color) ?? 'custom colour'}` : ', empty'}`}
               className={`flex items-center gap-2 rounded-2xl border px-3 py-2.5 text-left transition-all ${active
-                  ? 'border-neon-cyan/60 bg-cyan-500/10 shadow-glow'
-                  : 'border-white/10 bg-panel active:scale-[0.98]'
+                ? 'border-neon-cyan/60 bg-cyan-500/10 shadow-glow'
+                : 'border-white/10 bg-panel active:scale-[0.98]'
                 } ${animating ? 'opacity-60' : ''}`}
             >
               <span
@@ -670,8 +620,8 @@ export function PaintMixPlayScreen({
                 aria-pressed={selected}
                 title={paint.name}
                 className={`relative aspect-square w-full rounded-full border transition-transform duration-150 active:scale-90 ${selected
-                    ? 'scale-105 border-white ring-2 ring-neon-cyan ring-offset-2 ring-offset-abyss'
-                    : 'border-white/20 hover:scale-105'
+                  ? 'scale-105 border-white ring-2 ring-neon-cyan ring-offset-2 ring-offset-abyss'
+                  : 'border-white/20 hover:scale-105'
                   }`}
                 style={{ background: paint.hex }}
               >
@@ -719,8 +669,8 @@ export function PaintMixPlayScreen({
           disabled={!bothSelected || animating}
           aria-label="Mix colours"
           className={`mt-4 w-full rounded-2xl py-3.5 text-sm font-black uppercase tracking-widest transition-all ${bothSelected && !animating
-              ? 'bg-gradient-to-r from-neon-purple via-fuchsia-500 to-neon-cyan text-white shadow-glow active:scale-[0.98]'
-              : 'cursor-not-allowed bg-navy text-slate-500'
+            ? 'bg-gradient-to-r from-neon-purple via-fuchsia-500 to-neon-cyan text-white shadow-glow active:scale-[0.98]'
+            : 'cursor-not-allowed bg-navy text-slate-500'
             }`}
         >
           {animating ? 'Mixing…' : 'Mix'}
