@@ -112,27 +112,32 @@ function blendHex(a: string, b: string, t: number): string {
   });
 }
 
-/** Common, conventional paint-mixing names for known palette pairs. */
+/** Conventional names for common mixes in this curated palette. Paint names are
+ * approximations: actual pigment mixes vary by paint formulation and ratio. */
 function standardMixName(a: string, b: string, fallback: string | null): string {
   const pair = [a, b].sort().join('+');
   const names: Record<string, string> = {
-    'blue+red': 'Purple',
-    'red+yellow': 'Orange',
-    'blue+yellow': 'Green',
-    'pink+red': 'Rose',
-    'red+white': 'Pink',
-    'black+white': 'Grey',
-    'purple+white': 'Lavender',
-    'blue+white': 'Sky Blue',
-    'black+red': 'Maroon',
-    'green+yellow': 'Yellow-Green',
-    'blue+green': 'Teal',
-    'green+red': 'Brown',
-    'orange+blue': 'Brown',
-    'brown+white': 'Beige',
-    'crimson+white': 'Pink',
-    'magenta+yellow': 'Orange',
-    'cyan+yellow': 'Green',
+    'blue+red': 'Purple', 'crimson+blue': 'Violet', 'red+yellow': 'Orange',
+    'blue+yellow': 'Green', 'pink+red': 'Rose', 'red+white': 'Pink',
+    'black+white': 'Grey', 'purple+white': 'Lavender', 'violet+white': 'Lavender',
+    'blue+white': 'Sky Blue', 'cyan+white': 'Light Cyan', 'black+red': 'Maroon',
+    'green+yellow': 'Chartreuse', 'lime+yellow': 'Yellow-Green',
+    'blue+green': 'Teal', 'cyan+green': 'Turquoise', 'green+red': 'Brown',
+    'orange+blue': 'Brown', 'brown+white': 'Tan', 'crimson+white': 'Pink',
+    'magenta+yellow': 'Orange', 'cyan+yellow': 'Green',
+    'pink+white': 'Light Pink', 'magenta+white': 'Light Magenta',
+    'pink+purple': 'Mauve', 'pink+violet': 'Mauve', 'purple+red': 'Reddish Purple',
+    'purple+yellow': 'Olive Brown', 'violet+yellow': 'Olive Brown',
+    'green+white': 'Mint Green', 'lime+white': 'Light Lime',
+    'navy+white': 'Blue Grey', 'blue+black': 'Navy', 'cyan+blue': 'Blue',
+    'orange+white': 'Peach', 'orange+red': 'Red-Orange', 'golden+red': 'Warm Orange',
+    'golden+white': 'Cream', 'brown+yellow': 'Ochre', 'brown+red': 'Rust',
+    'brown+black': 'Dark Brown', 'grey+white': 'Light Grey', 'grey+black': 'Dark Grey',
+    'teal+white': 'Light Teal', 'teal+blue': 'Blue Teal', 'navy+red': 'Deep Purple',
+    'navy+yellow': 'Olive', 'crimson+yellow': 'Warm Orange',
+    'crimson+green': 'Muted Brown', 'magenta+blue': 'Violet', 'magenta+red': 'Magenta-Rose',
+    'lime+blue': 'Muted Teal', 'lime+red': 'Muted Orange',
+    'golden+blue': 'Muted Green', 'golden+green': 'Olive',
   };
   return names[pair] ?? fallback ?? 'Mixed Colour';
 }
@@ -471,13 +476,18 @@ export function PaintMixPlayScreen({
                   cx="180" cy="202" rx="34" ry="24" fill={stage} className="paint-blend-swatch" style={{ animationDelay: `${index * BLEND_STAGE_DELAY}ms` }} />
               ))}
             </g>
-            {/* simple lid and collar */}
-            <rect x="142" y="112" width="74" height="10" rx="3" fill="#64748b" stroke="#cbd5e1" strokeWidth="1.2" />
-            <rect x="166" y="106" width="26" height="7" rx="2" fill="#94a3b8" />
-            {/* blender blade assembly, animated only while mixing */}
-            <g data-testid="blender-blades" className={phase === 'mixing' ? 'paint-blender-blades' : ''} transform="translate(180 207)">
-              <circle r="4" fill="#cbd5e1" stroke="#64748b" strokeWidth="1" />
-              <path d="M0 -3 L23 -7 Q27 -5 21 1 L2 2 Z M0 3 L-23 7 Q-27 5 -21 -1 L-2 -2 Z" fill="#cbd5e1" stroke="#64748b" strokeWidth="0.6" />
+            {/* Lid visibly opens for both pours and closes before blending. */}
+            <g data-testid="blender-lid" className={phase === 'pouring_first' || phase === 'pouring_second' ? 'paint-blender-lid paint-blender-lid--open' : 'paint-blender-lid'}>
+              <rect x="142" y="112" width="74" height="10" rx="3" fill="#64748b" stroke="#cbd5e1" strokeWidth="1.2" />
+              <rect x="166" y="106" width="26" height="7" rx="2" fill="#94a3b8" />
+            </g>
+            {/* Fixed anchor with a nested blade rotor, so CSS rotation cannot
+                override the SVG positioning transform. Spins while mixing/revealing. */}
+            <g transform="translate(180 207)">
+              <g data-testid="blender-blades" className={phase === 'mixing' || phase === 'reveal' ? 'paint-blender-blades' : ''}>
+                <circle r="4" fill="#cbd5e1" stroke="#64748b" strokeWidth="1" />
+                <path d="M0 -3 L23 -7 Q27 -5 21 1 L2 2 Z M0 3 L-23 7 Q-27 5 -21 -1 L-2 -2 Z" fill="#cbd5e1" stroke="#64748b" strokeWidth="0.6" />
+              </g>
             </g>
             {/* motor base */}
             <path d="M151 216 Q151 211 159 211 H201 Q209 211 209 216 L204 239 Q202 244 195 244 H165 Q158 244 156 239 Z" fill="#64748b" stroke="#cbd5e1" strokeOpacity="0.65" strokeWidth="1.5" />
