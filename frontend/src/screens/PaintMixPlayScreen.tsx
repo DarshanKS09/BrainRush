@@ -46,10 +46,10 @@ const PALETTE: readonly Paint[] = [
 const DURATIONS: Record<Exclude<PaintPhase, 'idle' | 'completed'>, number> = {
   first_selected: 800,
   second_selected: 800,
-  pouring_first: 4800,
-  pouring_second: 4800,
+  pouring_first: 1500,
+  pouring_second: 1500,
   mixing: 8000,
-  reveal: 1100,
+  reveal: 2600,
 };
 
 const NEXT_PHASE: Record<Exclude<PaintPhase, 'idle' | 'completed'>, PaintPhase> = {
@@ -110,6 +110,31 @@ function blendHex(a: string, b: string, t: number): string {
     g: ca.g + (cb.g - ca.g) * t,
     b: ca.b + (cb.b - ca.b) * t,
   });
+}
+
+/** Common, conventional paint-mixing names for known palette pairs. */
+function standardMixName(a: string, b: string, fallback: string | null): string {
+  const pair = [a, b].sort().join('+');
+  const names: Record<string, string> = {
+    'blue+red': 'Purple',
+    'red+yellow': 'Orange',
+    'blue+yellow': 'Green',
+    'pink+red': 'Rose',
+    'red+white': 'Pink',
+    'black+white': 'Grey',
+    'purple+white': 'Lavender',
+    'blue+white': 'Sky Blue',
+    'black+red': 'Maroon',
+    'green+yellow': 'Yellow-Green',
+    'blue+green': 'Teal',
+    'green+red': 'Brown',
+    'orange+blue': 'Brown',
+    'brown+white': 'Beige',
+    'crimson+white': 'Pink',
+    'magenta+yellow': 'Orange',
+    'cyan+yellow': 'Green',
+  };
+  return names[pair] ?? fallback ?? 'Mixed Colour';
 }
 
 export function PaintMixPlayScreen({
@@ -186,7 +211,10 @@ export function PaintMixPlayScreen({
     if (phase !== 'reveal') return;
     if (!paint1 || !paint2) return;
     const color = mixColors(paint1, paint2);
-    const name = getColorName(color);
+    const fallbackName = getColorName(color);
+    const firstName = PALETTE.find((p) => p.hex.toLowerCase() === paint1.toLowerCase())?.name.toLowerCase() ?? '';
+    const secondName = PALETTE.find((p) => p.hex.toLowerCase() === paint2.toLowerCase())?.name.toLowerCase() ?? '';
+    const name = standardMixName(firstName, secondName, fallbackName);
     setMixedColor(color);
     setColorName(name);
   }, [phase, paint1, paint2]);
@@ -434,9 +462,9 @@ export function PaintMixPlayScreen({
               fill="none" stroke="#cbd5e1" strokeOpacity="0.65" strokeWidth="7" strokeLinecap="round" />
             <g clipPath={`url(#${uid}-palette-clip)`} key={runId}>
               {/* Paint is hidden until the pouring sequence begins. */}
-              <g className="paint-layer" style={{ opacity: phase === 'pouring_first' || phase === 'pouring_second' || isMixing ? (isMixing ? 0.35 : 1) : 0, transition: 'opacity 1200ms ease-in-out' }}>
-                <ellipse cx="166" cy="204" rx="27" ry="20" fill={jar1Paint ?? 'transparent'} />
-                <ellipse cx="194" cy="204" rx="27" ry="20" fill={jar2Paint ?? 'transparent'} />
+              <g className="paint-layer" style={{ transition: 'opacity 450ms ease-in-out' }}>
+                <ellipse cx="166" cy="204" rx="27" ry="20" fill={jar1Paint ?? 'transparent'} style={{ opacity: phase === 'pouring_first' || phase === 'pouring_second' || phase === 'mixing' || showResult ? 1 : 0, transition: 'opacity 450ms ease-in-out' }} />
+                <ellipse cx="194" cy="204" rx="27" ry="20" fill={jar2Paint ?? 'transparent'} style={{ opacity: phase === 'pouring_second' || phase === 'mixing' || showResult ? 1 : 0, transition: 'opacity 450ms ease-in-out' }} />
               </g>
               {isMixing && mixStages.map((stage, index) => (
                 <ellipse key={`${runId}-${index}`} data-testid={index === mixStages.length - 1 ? 'palette-mixed' : `palette-stage-${index}`}
@@ -533,6 +561,16 @@ export function PaintMixPlayScreen({
 
           {/* The blender blades are shown in the jar; no stirring stick. */}
         </svg>
+
+        {/* Brief paint splash celebration when the mix is revealed. */}
+        {phase === 'reveal' && mixedColor && (
+          <div aria-hidden="true" className="paint-splash" style={{ '--splash-color': mixedColor } as React.CSSProperties}>
+            <span className="paint-splash-dot paint-splash-dot--one" />
+            <span className="paint-splash-dot paint-splash-dot--two" />
+            <span className="paint-splash-dot paint-splash-dot--three" />
+            <span className="paint-splash-dot paint-splash-dot--four" />
+          </div>
+        )}
 
         {/* the mixed colour is named right at the vessel, not in a panel */}
         {showResult && colorName && (
