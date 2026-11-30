@@ -46,9 +46,9 @@ const PALETTE: readonly Paint[] = [
 const DURATIONS: Record<Exclude<PaintPhase, 'idle' | 'completed'>, number> = {
   first_selected: 800,
   second_selected: 800,
-  pouring_first: 2400,
-  pouring_second: 2400,
-  mixing: 4500,
+  pouring_first: 4000,
+  pouring_second: 4000,
+  mixing: 8000,
   reveal: 1100,
 };
 
@@ -278,7 +278,7 @@ export function PaintMixPlayScreen({
   const exitGame = useCallback(() => {
     // Cancel is best-effort and fire-and-forget: leaving must never wait on
     // the network, and a blocked request cannot trap the user in the studio.
-    api.cancel(ctx.initData, sessionId).catch(() => {});
+    api.cancel(ctx.initData, sessionId).catch(() => { });
     onExit();
   }, [ctx.initData, sessionId, onExit]);
 
@@ -477,16 +477,6 @@ export function PaintMixPlayScreen({
                     style={{ animationDelay: `${index * BLEND_STAGE_DELAY}ms` }}
                   />
                 ))}
-              <ellipse
-                cx="170"
-                cy="197"
-                rx="34"
-                ry="6.5"
-                fill="#ffffff"
-                opacity="0.09"
-                className={`paint-blend ${isMixing ? 'is-mixing' : ''}`}
-                style={{ transitionDuration: reducedMotion ? '320ms' : '2600ms' }}
-              />
             </g>
 
             {/* palette rim highlight + reveal glow */}
@@ -497,17 +487,6 @@ export function PaintMixPlayScreen({
               strokeWidth="2"
               strokeLinecap="round"
             />
-            {showResult && mixedColor && (
-              <ellipse
-                cx="180"
-                cy="196"
-                rx="78"
-                ry="50"
-                fill={mixedColor}
-                opacity="0.18"
-                className="paint-reveal-glow"
-              />
-            )}
           </g>
 
           {/* --- pour streams --- */}
@@ -547,7 +526,7 @@ export function PaintMixPlayScreen({
                   : 'none',
               transition: reducedMotion
                 ? 'transform 200ms ease'
-                : 'transform 600ms cubic-bezier(0.34, 1.3, 0.64, 1)',
+                : 'transform 2000ms cubic-bezier(0.34, 1.3, 0.64, 1)',
             }}
           >
             <JarArt
@@ -570,7 +549,7 @@ export function PaintMixPlayScreen({
                   : 'translate(216px, 0px)',
               transition: reducedMotion
                 ? 'transform 200ms ease'
-                : 'transform 600ms cubic-bezier(0.34, 1.3, 0.64, 1)',
+                : 'transform 2000ms cubic-bezier(0.34, 1.3, 0.64, 1)',
             }}
           >
             <JarArt
@@ -642,11 +621,10 @@ export function PaintMixPlayScreen({
               disabled={animating}
               aria-pressed={active}
               aria-label={`Paint ${slot} container${color ? `, ${getColorName(color) ?? 'custom colour'}` : ', empty'}`}
-              className={`flex items-center gap-2 rounded-2xl border px-3 py-2.5 text-left transition-all ${
-                active
+              className={`flex items-center gap-2 rounded-2xl border px-3 py-2.5 text-left transition-all ${active
                   ? 'border-neon-cyan/60 bg-cyan-500/10 shadow-glow'
                   : 'border-white/10 bg-panel active:scale-[0.98]'
-              } ${animating ? 'opacity-60' : ''}`}
+                } ${animating ? 'opacity-60' : ''}`}
             >
               <span
                 className="h-7 w-7 flex-none rounded-full border border-white/30"
@@ -691,18 +669,16 @@ export function PaintMixPlayScreen({
                 aria-label={`${paint.name} for Paint ${activeSlot}`}
                 aria-pressed={selected}
                 title={paint.name}
-                className={`relative aspect-square w-full rounded-full border transition-transform duration-150 active:scale-90 ${
-                  selected
+                className={`relative aspect-square w-full rounded-full border transition-transform duration-150 active:scale-90 ${selected
                     ? 'scale-105 border-white ring-2 ring-neon-cyan ring-offset-2 ring-offset-abyss'
                     : 'border-white/20 hover:scale-105'
-                }`}
+                  }`}
                 style={{ background: paint.hex }}
               >
                 {selected && (
                   <span
-                    className={`absolute inset-0 flex items-center justify-center text-sm font-black ${
-                      isLightHex(paint.hex) ? 'text-slate-900' : 'text-white'
-                    }`}
+                    className={`absolute inset-0 flex items-center justify-center text-sm font-black ${isLightHex(paint.hex) ? 'text-slate-900' : 'text-white'
+                      }`}
                     aria-hidden
                   >
                     ✓
@@ -713,9 +689,8 @@ export function PaintMixPlayScreen({
           })}
           {/* custom colour */}
           <label
-            className={`relative aspect-square w-full cursor-pointer overflow-hidden rounded-full border border-dashed border-white/40 transition-transform duration-150 active:scale-90 ${
-              animating ? 'pointer-events-none opacity-50' : ''
-            }`}
+            className={`relative aspect-square w-full cursor-pointer overflow-hidden rounded-full border border-dashed border-white/40 transition-transform duration-150 active:scale-90 ${animating ? 'pointer-events-none opacity-50' : ''
+              }`}
             style={{
               background:
                 'conic-gradient(#ff5f6d, #ffc371, #f9f871, #6ee7b7, #5eead4, #60a5fa, #a78bfa, #f472b6, #ff5f6d)',
@@ -743,11 +718,10 @@ export function PaintMixPlayScreen({
           onClick={startMix}
           disabled={!bothSelected || animating}
           aria-label="Mix colours"
-          className={`mt-4 w-full rounded-2xl py-3.5 text-sm font-black uppercase tracking-widest transition-all ${
-            bothSelected && !animating
+          className={`mt-4 w-full rounded-2xl py-3.5 text-sm font-black uppercase tracking-widest transition-all ${bothSelected && !animating
               ? 'bg-gradient-to-r from-neon-purple via-fuchsia-500 to-neon-cyan text-white shadow-glow active:scale-[0.98]'
               : 'cursor-not-allowed bg-navy text-slate-500'
-          }`}
+            }`}
         >
           {animating ? 'Mixing…' : 'Mix'}
         </button>
