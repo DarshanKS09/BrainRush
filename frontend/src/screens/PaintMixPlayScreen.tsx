@@ -46,9 +46,9 @@ const PALETTE: readonly Paint[] = [
 const DURATIONS: Record<Exclude<PaintPhase, 'idle' | 'completed'>, number> = {
   first_selected: 800,
   second_selected: 800,
-  pouring_first: 1600,
-  pouring_second: 1600,
-  mixing: 3400,
+  pouring_first: 2400,
+  pouring_second: 2400,
+  mixing: 4500,
   reveal: 1100,
 };
 
@@ -62,7 +62,7 @@ const NEXT_PHASE: Record<Exclude<PaintPhase, 'idle' | 'completed'>, PaintPhase> 
 };
 
 /** Stagger between intermediate blend swatches (ms) while stirring. */
-const BLEND_STAGE_DELAY = 620;
+const BLEND_STAGE_DELAY = 500;
 
 const PHASE_STATUS: Record<PaintPhase, string> = {
   idle: 'Choose two colours, then mix.',

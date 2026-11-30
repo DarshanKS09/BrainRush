@@ -91,11 +91,11 @@ body {
    state. Timers drive the phase machine; CSS only paints the motion. */
 .paint-stream {
   stroke-dasharray: 5 9;
-  animation: paint-flow 520ms linear infinite;
+  animation: paint-flow 1200ms linear infinite;
   filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
 }
 @keyframes paint-flow {
-  from { stroke-dashoffset: 28; }
+  from { stroke-dashoffset: 50; }
   to { stroke-dashoffset: 0; }
 }
 
@@ -113,7 +113,7 @@ body {
    visibly steps through several colours and settles on the exact mix. */
 .paint-blend-swatch {
   opacity: 1;
-  animation: paint-swatch-in 900ms ease-in-out both;
+  animation: paint-swatch-in 2000ms ease-in-out both;
 }
 @keyframes paint-swatch-in {
   from { opacity: 0; }
@@ -129,7 +129,7 @@ body {
 .paint-stick--stir {
   animation:
     paint-stick-enter 420ms ease-out both,
-    paint-stir 1700ms linear 420ms infinite;
+    paint-stir 4500ms linear 420ms infinite;
 }
 @keyframes paint-stick-enter {
   from { transform: translateY(-46px); opacity: 0; }
@@ -139,11 +139,12 @@ body {
    comes back, with a vertical bob a quarter-cycle ahead of the lean, so the top
    of the stick traces a continuous circle rather than a short wiggle. */
 @keyframes paint-stir {
-  0% { transform: rotate(-11deg) translateY(2px); }
-  25% { transform: rotate(0deg) translateY(-2.5px); }
-  50% { transform: rotate(11deg) translateY(2px); }
-  75% { transform: rotate(0deg) translateY(-2.5px); }
-  100% { transform: rotate(-11deg) translateY(2px); }
+  0% { transform: rotate(-6deg) translateY(4px); }
+  20% { transform: rotate(-3deg) translateY(2px); }
+  40% { transform: rotate(0deg) translateY(-2px); }
+  60% { transform: rotate(3deg) translateY(2px); }
+  80% { transform: rotate(0deg) translateY(-2px); }
+  100% { transform: rotate(-6deg) translateY(4px); }
 }
 
 .paint-reveal-glow {

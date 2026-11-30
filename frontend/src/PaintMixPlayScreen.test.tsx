@@ -17,10 +17,10 @@ const mockedApi = vi.mocked(api, true);
 const ctx = { initData: 'test', isDevMock: false } as WebAppContext;
 
 const DURATIONS = {
-  pour1: 1600,
-  pour2: 1600,
-  stir: 3400,
-  blend: 1800,
+  pour1: 2400,
+  pour2: 2400,
+  stir: 4500,
+  blend: 2800,
   reveal: 1100,
 };
 
