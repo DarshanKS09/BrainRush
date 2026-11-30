@@ -13,6 +13,7 @@ export type PaintPhase =
   | 'pouring_first'
   | 'pouring_second'
   | 'mixing'
+  | 'name_merge'
   | 'reveal'
   | 'completed';
 
@@ -49,6 +50,7 @@ const DURATIONS: Record<Exclude<PaintPhase, 'idle' | 'completed'>, number> = {
   pouring_first: 1500,
   pouring_second: 1500,
   mixing: 8000,
+  name_merge: 1400,
   reveal: 2600,
 };
 
@@ -57,7 +59,8 @@ const NEXT_PHASE: Record<Exclude<PaintPhase, 'idle' | 'completed'>, PaintPhase> 
   second_selected: 'pouring_first',
   pouring_first: 'pouring_second',
   pouring_second: 'mixing',
-  mixing: 'reveal',
+  mixing: 'name_merge',
+  name_merge: 'reveal',
   reveal: 'completed',
 };
 
@@ -71,6 +74,7 @@ const PHASE_STATUS: Record<PaintPhase, string> = {
   pouring_first: 'Pouring Paint 1 into mixer…',
   pouring_second: 'Pouring Paint 2 into mixer…',
   mixing: 'Blending the colours…',
+  name_merge: 'Bringing the colour names together…',
   reveal: 'Here is your new colour.',
   completed: 'Mix again, or try a new pair.',
 };
@@ -79,6 +83,7 @@ const ANIMATING_PHASES: readonly PaintPhase[] = [
   'pouring_first',
   'pouring_second',
   'mixing',
+  'name_merge',
   'reveal',
 ];
 
@@ -212,9 +217,9 @@ export function PaintMixPlayScreen({
     return () => window.clearTimeout(timer);
   }, [phase, reducedMotion]);
 
-  // When the phase transitions to 'reveal', compute and display the mixed colour.
+  // Compute the final colour during name_merge, before the reveal begins.
   useEffect(() => {
-    if (phase !== 'reveal') return;
+    if (phase !== 'name_merge') return;
     if (!paint1 || !paint2) return;
     const color = mixColors(paint1, paint2);
     const fallbackName = getColorName(color);
@@ -350,7 +355,7 @@ export function PaintMixPlayScreen({
     }
   }, [colorName]);
 
-  const isMixing = phase === 'mixing' || phase === 'reveal' || showResult;
+  const isMixing = phase === 'mixing' || phase === 'name_merge' || phase === 'reveal' || showResult;
 
   // The palette paints paint 1 -> paint 2 in steps, then settles on the exact
   // mixColors() result as the top layer.
@@ -485,7 +490,7 @@ export function PaintMixPlayScreen({
             {/* Fixed anchor with a nested blade rotor, so CSS rotation cannot
                 override the SVG positioning transform. Spins while mixing/revealing. */}
             <g transform="translate(180 207)">
-              <g data-testid="blender-blades" className={phase === 'mixing' || phase === 'reveal' ? 'paint-blender-blades' : ''}>
+              <g data-testid="blender-blades" className={phase === 'mixing' ? 'paint-blender-blades' : ''}>
                 <circle r="4" fill="#cbd5e1" stroke="#64748b" strokeWidth="1" />
                 <path d="M0 -3 L23 -7 Q27 -5 21 1 L2 2 Z M0 3 L-23 7 Q-27 5 -21 -1 L-2 -2 Z" fill="#cbd5e1" stroke="#64748b" strokeWidth="0.6" />
               </g>
@@ -577,7 +582,7 @@ export function PaintMixPlayScreen({
               x="73"
               y="222"
               textAnchor="middle"
-              className={phase === 'mixing' || phase === 'reveal' || phase === 'completed' ? 'paint-label paint-label--merge-1' : 'paint-label'}
+              className={phase === 'name_merge' ? 'paint-label paint-label--merge-1' : 'paint-label'}
               fill="#ffffff"
               fontSize="11"
               fontWeight="700"
@@ -589,7 +594,7 @@ export function PaintMixPlayScreen({
               x="289"
               y="222"
               textAnchor="middle"
-              className={phase === 'mixing' || phase === 'reveal' || phase === 'completed' ? 'paint-label paint-label--merge-2' : 'paint-label'}
+              className={phase === 'name_merge' ? 'paint-label paint-label--merge-2' : 'paint-label'}
               fill="#ffffff"
               fontSize="11"
               fontWeight="700"
