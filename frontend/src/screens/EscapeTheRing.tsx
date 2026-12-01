@@ -3,7 +3,7 @@ import type { WebAppContext } from '../telegram';
 import { haptic } from '../telegram';
 import { playSound, useAudioScope } from '../audio';
 
-type Phase = 'idle' | 'running' | 'paused';
+type Phase = 'idle' | 'running';
 
 type Ball = {
   x: number;
@@ -51,6 +51,10 @@ function angularDist(a: number, b: number): number {
   return d;
 }
 
+function makeIdleBall(color: string): Ball {
+  return { x: 0, y: 0, vx: 0, vy: 0, color, escaped: false, escapeTime: 0 };
+}
+
 export function EscapeTheRingScreen({
   ctx,
   sessionId,
@@ -67,7 +71,7 @@ export function EscapeTheRingScreen({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const animationRef = useRef<number>(0);
-  const ballsRef = useRef<Ball[]>([]);
+  const ballsRef = useRef<Ball[]>([makeIdleBall(DEFAULT_SETTINGS.ballColor)]);
   const ringAngleRef = useRef(0);
   const phaseRef = useRef<Phase>('idle');
   const settingsRef = useRef<Settings>(DEFAULT_SETTINGS);
@@ -88,50 +92,52 @@ export function EscapeTheRingScreen({
     phaseRef.current = phase;
   }, [phase]);
 
-  const initBalls = useCallback(() => {
+  // Keep idle ball colour in sync with the selected colour.
+  useEffect(() => {
+    if (phase === 'idle' && ballsRef.current.length > 0) {
+      const c = settings.ballColor;
+      ballsRef.current = ballsRef.current.map((b) => ({ ...b, color: c }));
+    }
+  }, [settings.ballColor, phase]);
+
+  const stopToIdle = useCallback(() => {
     const s = settingsRef.current;
-    const balls: Ball[] = [];
-    const angle = Math.PI / 2;
-    const r = 40;
-    const x = Math.cos(angle) * r;
-    const y = Math.sin(angle) * r;
-    const speed = s.ballSpeed;
-    const dirAngle = Math.random() * Math.PI * 2;
-    balls.push({
-      x,
-      y,
-      vx: Math.cos(dirAngle) * speed,
-      vy: Math.sin(dirAngle) * speed,
-      color: s.ballColor,
-      escaped: false,
-      escapeTime: 0,
-    });
-    ballsRef.current = balls;
+    ballsRef.current = [makeIdleBall(s.ballColor)];
     ringAngleRef.current = 0;
     escapedCountRef.current = 0;
     setEscapedCount(0);
     setBallCountLive(1);
+    setPhase('idle');
+    haptic('light');
   }, []);
 
-  const start = useCallback(() => {
-    initBalls();
+  const startFromCenter = useCallback(() => {
+    const s = settingsRef.current;
+    const dir = Math.random() * Math.PI * 2;
+    const speed = s.ballSpeed;
+    ballsRef.current = [
+      {
+        x: 0,
+        y: 0,
+        vx: Math.cos(dir) * speed,
+        vy: Math.sin(dir) * speed,
+        color: s.ballColor,
+        escaped: false,
+        escapeTime: 0,
+      },
+    ];
+    ringAngleRef.current = 0;
+    escapedCountRef.current = 0;
+    setEscapedCount(0);
+    setBallCountLive(1);
     setPhase('running');
     haptic('light');
-    if (settingsRef.current.soundEnabled) playSound('start');
-  }, [initBalls]);
-
-  const pause = useCallback(() => {
-    setPhase('paused');
-  }, []);
-
-  const resume = useCallback(() => {
-    setPhase('running');
+    if (s.soundEnabled) playSound('start');
   }, []);
 
   const reset = useCallback(() => {
-    setPhase('idle');
-    initBalls();
-  }, [initBalls]);
+    stopToIdle();
+  }, [stopToIdle]);
 
   const update = useCallback((dt: number) => {
     const s = settingsRef.current;
@@ -314,13 +320,13 @@ export function EscapeTheRingScreen({
 
     // Gap is genuinely transparent - nothing drawn, background shows through
 
-    // Draw ball count counter below ring centre, near bottom inside circle
+    // Draw ball count counter below ring, with spacing so it does not overlap the ring
     const activeBallCount = ballsRef.current.filter((b) => !b.escaped).length;
     ctx2.fillStyle = '#e2e8f0';
     ctx2.font = 'bold 14px system-ui, -apple-system, sans-serif';
     ctx2.textAlign = 'center';
     ctx2.textBaseline = 'middle';
-    const counterY = cy + ringRadius * 0.55;
+    const counterY = Math.min(cy + ringRadius + 20, h - 12);
     ctx2.fillText(`${activeBallCount}`, cx, counterY);
 
     for (const ball of ballsRef.current) {
@@ -361,7 +367,25 @@ export function EscapeTheRingScreen({
     setSettings((prev) => ({ ...prev, [key]: value }));
   };
 
-      return (
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const dist = Math.hypot(x - cx, y - cy);
+    if (dist <= 32) {
+      if (phaseRef.current === 'idle') {
+        startFromCenter();
+      } else {
+        stopToIdle();
+      }
+    }
+  };
+
+  return (
     <div className="flex flex-col h-full space-y-3">
       <div className="flex items-center justify-between">
         <button onClick={onExit} className="rounded-xl bg-panel px-3 py-1.5 text-sm font-semibold text-slate-300 active:scale-95" aria-label="Back to lobby">
@@ -464,33 +488,14 @@ export function EscapeTheRingScreen({
         </div>
       ) : null}
 
-      <div className="flex-1 flex flex-col items-center justify-center space-y-2">
+      <div className="flex-1 flex flex-col items-center justify-center">
         <div ref={containerRef} className="relative w-full h-full flex-shrink-0">
-          <canvas ref={canvasRef} className="block rounded-2xl absolute inset-0" />
-        </div>
-        <div className="flex gap-2 w-full max-w-md">
-          {phase === 'idle' && (
-            <button onClick={start}
-              className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]">
-              ▶ Start
-            </button>
-          )}
-          {phase === 'running' && (
-            <button onClick={pause}
-              className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]">
-              ⏸ Pause
-            </button>
-          )}
-          {phase === 'paused' && (
-            <button onClick={resume}
-              className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]">
-              ▶ Resume
-            </button>
-          )}
-          <button onClick={reset}
-            className="flex-1 rounded-xl bg-navy py-3 text-base font-bold text-slate-300 active:scale-95">
-            ↻ Reset
-          </button>
+          <canvas
+            ref={canvasRef}
+            className="block rounded-2xl absolute inset-0"
+            style={{ touchAction: 'none' }}
+            onPointerDown={handleCanvasPointerDown}
+          />
         </div>
       </div>
     </div>
