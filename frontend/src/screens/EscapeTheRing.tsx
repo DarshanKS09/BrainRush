@@ -13,7 +13,6 @@ type Ball = {
   color: string;
   escaped: boolean;
   escapeTime: number;
-  trail: { x: number; y: number }[];
 };
 
 type Settings = {
@@ -22,6 +21,8 @@ type Settings = {
   ringRotationSpeed: number;
   ringRotationDirection: 1 | -1;
   gapSize: number; // radians
+  ballColor: string;
+  soundEnabled: boolean;
 };
 
 const DEFAULT_SETTINGS: Settings = {
@@ -30,11 +31,12 @@ const DEFAULT_SETTINGS: Settings = {
   ringRotationSpeed: 1.0,
   ringRotationDirection: 1,
   gapSize: 0.4,
+  ballColor: '#22d3ee',
+  soundEnabled: true,
 };
 
-const PALETTE = ['#22d3ee', '#8b5cf6', '#e879f9', '#fbbf24', '#34d399', '#f87171'];
+const COLOR_PRESETS = ['#22d3ee', '#8b5cf6', '#e879f9', '#fbbf24', '#34d399', '#f87171', '#ffffff', '#f472b6'];
 const BALL_RADIUS = 6;
-const TRAIL_LENGTH = 12;
 const MAX_BALLS = 150;
 const ESCAPE_EFFECT_MS = 600;
 const SPLIT_SPREAD = 0.25; // radians
@@ -103,10 +105,9 @@ export function EscapeTheRingScreen({
         y,
         vx: Math.cos(dirAngle) * speed,
         vy: Math.sin(dirAngle) * speed,
-        color: PALETTE[i % PALETTE.length],
+        color: s.ballColor,
         escaped: false,
         escapeTime: 0,
-        trail: [],
       });
     }
     ballsRef.current = balls;
@@ -120,7 +121,7 @@ export function EscapeTheRingScreen({
     initBalls();
     setPhase('running');
     haptic('light');
-    playSound('start');
+    if (settingsRef.current.soundEnabled) playSound('start');
   }, [initBalls]);
 
   const pause = useCallback(() => {
@@ -160,8 +161,6 @@ export function EscapeTheRingScreen({
       if (ball.escaped) {
         ball.x += ball.vx * dt * simSpeed;
         ball.y += ball.vy * dt * simSpeed;
-        ball.trail.push({ x: ball.x, y: ball.y });
-        if (ball.trail.length > TRAIL_LENGTH) ball.trail.shift();
         if (performance.now() - ball.escapeTime < ESCAPE_EFFECT_MS) {
           next.push(ball);
         }
@@ -173,9 +172,6 @@ export function EscapeTheRingScreen({
       const prevY = ball.y;
       ball.x += ball.vx * dt * simSpeed;
       ball.y += ball.vy * dt * simSpeed;
-
-      ball.trail.push({ x: ball.x, y: ball.y });
-      if (ball.trail.length > TRAIL_LENGTH) ball.trail.shift();
 
       const dist = Math.hypot(ball.x, ball.y);
       const ballAngle = Math.atan2(ball.y, ball.x);
@@ -237,6 +233,9 @@ export function EscapeTheRingScreen({
           ball.x = nx * (ringRadius - BALL_RADIUS - 1);
           ball.y = ny * (ringRadius - BALL_RADIUS - 1);
 
+          // Metallic tap on solid boundary collision
+          if (s.soundEnabled) playSound('metallicTap');
+
           // Split into 2 if under cap
           const speed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
           const baseAngle = Math.atan2(ball.vy, ball.vx);
@@ -252,7 +251,6 @@ export function EscapeTheRingScreen({
                 color: ball.color,
                 escaped: false,
                 escapeTime: 0,
-                trail: [...ball.trail],
               });
             }
           } else {
@@ -263,14 +261,13 @@ export function EscapeTheRingScreen({
         next.push(ball);
       }
 
-      void prevX; void prevY;
     }
 
     ballsRef.current = next;
     setBallCountLive(next.filter((b) => !b.escaped).length + next.filter((b) => b.escaped).length);
     if (anyEscaped) {
       haptic('success');
-      playSound('win');
+      if (s.soundEnabled) playSound('win');
     }
     setEscapedCount(escapedCountRef.current);
   }, []);
@@ -313,56 +310,23 @@ export function EscapeTheRingScreen({
     const startAngle = gapCenter + gapSize / 2;
     const endAngle = gapCenter + Math.PI * 2 - gapSize / 2;
 
-    ctx2.shadowBlur = 15;
-    ctx2.shadowColor = '#8b5cf6';
     ctx2.strokeStyle = '#8b5cf6';
     ctx2.lineWidth = 3;
     ctx2.beginPath();
     ctx2.arc(cx, cy, ringRadius, startAngle, endAngle);
     ctx2.stroke();
 
-    ctx2.shadowBlur = 20;
-    ctx2.shadowColor = '#22d3ee';
     ctx2.strokeStyle = '#22d3ee';
     ctx2.lineWidth = 4;
     ctx2.beginPath();
     ctx2.arc(cx, cy, ringRadius, gapCenter - gapSize / 2, gapCenter + gapSize / 2);
     ctx2.stroke();
 
-    ctx2.shadowBlur = 0;
-
     for (const ball of ballsRef.current) {
-      if (ball.trail.length > 1) {
-        ctx2.strokeStyle = ball.color;
-        ctx2.lineWidth = 2;
-        ctx2.globalAlpha = 0.3;
-        ctx2.beginPath();
-        ctx2.moveTo(cx + ball.trail[0].x, cy + ball.trail[0].y);
-        for (let i = 1; i < ball.trail.length; i++) {
-          ctx2.lineTo(cx + ball.trail[i].x, cy + ball.trail[i].y);
-        }
-        ctx2.stroke();
-        ctx2.globalAlpha = 1;
-      }
-
-      ctx2.shadowBlur = 10;
-      ctx2.shadowColor = ball.color;
       ctx2.fillStyle = ball.color;
       ctx2.beginPath();
       ctx2.arc(cx + ball.x, cy + ball.y, BALL_RADIUS, 0, Math.PI * 2);
       ctx2.fill();
-      ctx2.shadowBlur = 0;
-
-      if (ball.escaped && performance.now() - ball.escapeTime < ESCAPE_EFFECT_MS) {
-        const t = (performance.now() - ball.escapeTime) / ESCAPE_EFFECT_MS;
-        ctx2.strokeStyle = ball.color;
-        ctx2.lineWidth = 2;
-        ctx2.globalAlpha = 1 - t;
-        ctx2.beginPath();
-        ctx2.arc(cx + ball.x, cy + ball.y, BALL_RADIUS + t * 20, 0, Math.PI * 2);
-        ctx2.stroke();
-        ctx2.globalAlpha = 1;
-      }
     }
   }, []);
 
@@ -463,6 +427,48 @@ export function EscapeTheRingScreen({
             <input type="range" min="0.2" max="1.0" step="0.05" value={settings.gapSize}
               onChange={(e) => handleSettingChange('gapSize', parseFloat(e.target.value))}
               className="w-full" />
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs text-slate-400">Ball colour</label>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {COLOR_PRESETS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => handleSettingChange('ballColor', c)}
+                  aria-label={`Ball colour ${c}`}
+                  className={`h-7 w-7 rounded-full border-2 transition-transform active:scale-90 ${
+                    settings.ballColor.toLowerCase() === c.toLowerCase() ? 'border-white scale-110' : 'border-transparent'
+                  }`}
+                  style={{ background: c }}
+                />
+              ))}
+              <label className="relative h-7 w-7 cursor-pointer overflow-hidden rounded-full border border-dashed border-white/40 active:scale-90"
+                style={{ background: 'conic-gradient(#ff5f6d, #ffc371, #f9f871, #6ee7b7, #5eead4, #60a5fa, #a78bfa, #f472b6, #ff5f6d)' }}
+                title="Custom colour">
+                <input
+                  type="color"
+                  value={settings.ballColor}
+                  onChange={(e) => handleSettingChange('ballColor', e.target.value)}
+                  aria-label="Custom ball colour"
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+                <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[10px] font-black text-white drop-shadow">+</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <label className="text-xs text-slate-400">Sound</label>
+            <button
+              type="button"
+              onClick={() => handleSettingChange('soundEnabled', !settings.soundEnabled)}
+              className="rounded-xl bg-navy px-3 py-1.5 text-xs font-bold text-white active:scale-95">
+              {settings.soundEnabled ? '🔊 On' : '🔇 Muted'}
+            </button>
           </div>
         </div>
       )}
