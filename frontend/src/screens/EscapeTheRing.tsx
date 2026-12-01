@@ -363,6 +363,13 @@ export function EscapeTheRingScreen({
     return () => window.removeEventListener('resize', handleResize);
   }, [draw]);
 
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      draw();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [showSettings, draw]);
+
   const handleSettingChange = (key: keyof Settings, value: any) => {
     setSettings((prev) => ({ ...prev, [key]: value }));
   };
@@ -386,7 +393,7 @@ export function EscapeTheRingScreen({
   };
 
   return (
-    <div className="flex flex-col h-full space-y-3">
+    <div className="flex flex-col h-full">
       <div className="flex items-center justify-between">
         <button onClick={onExit} className="rounded-xl bg-panel px-3 py-1.5 text-sm font-semibold text-slate-300 active:scale-95" aria-label="Back to lobby">
           ← Lobby
