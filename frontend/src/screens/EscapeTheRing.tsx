@@ -21,9 +21,7 @@ type Settings = {
   ballSpeed: number;
   ringRotationSpeed: number;
   ringRotationDirection: 1 | -1;
-  gapSize: number; // in radians
-  ballColors: string[];
-  simulationSpeed: number;
+  gapSize: number; // radians
 };
 
 const DEFAULT_SETTINGS: Settings = {
@@ -32,12 +30,26 @@ const DEFAULT_SETTINGS: Settings = {
   ringRotationSpeed: 1.0,
   ringRotationDirection: 1,
   gapSize: 0.4,
-  ballColors: ['#22d3ee', '#8b5cf6', '#e879f9', '#fbbf24', '#34d399'],
-  simulationSpeed: 1.0,
 };
 
+const PALETTE = ['#22d3ee', '#8b5cf6', '#e879f9', '#fbbf24', '#34d399', '#f87171'];
 const BALL_RADIUS = 6;
 const TRAIL_LENGTH = 12;
+const MAX_BALLS = 150;
+const ESCAPE_EFFECT_MS = 600;
+const SPLIT_SPREAD = 0.25; // radians
+
+function normAngle(a: number): number {
+  let r = a % (Math.PI * 2);
+  if (r < 0) r += Math.PI * 2;
+  return r;
+}
+
+function angularDist(a: number, b: number): number {
+  let d = Math.abs(normAngle(a) - normAngle(b));
+  if (d > Math.PI) d = Math.PI * 2 - d;
+  return d;
+}
 
 export function EscapeTheRingScreen({
   ctx,
@@ -48,7 +60,6 @@ export function EscapeTheRingScreen({
   sessionId: string;
   onExit: () => void;
 }) {
-  // Use ctx and sessionId to avoid unused variable warnings
   void ctx;
   void sessionId;
   useAudioScope();
@@ -67,7 +78,7 @@ export function EscapeTheRingScreen({
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [showSettings, setShowSettings] = useState(true);
   const [escapedCount, setEscapedCount] = useState(0);
-  const [totalBalls, setTotalBalls] = useState(DEFAULT_SETTINGS.ballCount);
+  const [ballCountLive, setBallCountLive] = useState(DEFAULT_SETTINGS.ballCount);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -80,10 +91,9 @@ export function EscapeTheRingScreen({
   const initBalls = useCallback(() => {
     const s = settingsRef.current;
     const balls: Ball[] = [];
-    const colors = s.ballColors.length > 0 ? s.ballColors : ['#22d3ee'];
     for (let i = 0; i < s.ballCount; i++) {
       const angle = (Math.PI * 2 * i) / s.ballCount;
-      const r = 60; // start near center
+      const r = 40;
       const x = Math.cos(angle) * r;
       const y = Math.sin(angle) * r;
       const speed = s.ballSpeed;
@@ -93,7 +103,7 @@ export function EscapeTheRingScreen({
         y,
         vx: Math.cos(dirAngle) * speed,
         vy: Math.sin(dirAngle) * speed,
-        color: colors[i % colors.length],
+        color: PALETTE[i % PALETTE.length],
         escaped: false,
         escapeTime: 0,
         trail: [],
@@ -103,7 +113,7 @@ export function EscapeTheRingScreen({
     ringAngleRef.current = 0;
     escapedCountRef.current = 0;
     setEscapedCount(0);
-    setTotalBalls(s.ballCount);
+    setBallCountLive(s.ballCount);
   }, []);
 
   const start = useCallback(() => {
@@ -131,95 +141,137 @@ export function EscapeTheRingScreen({
     const balls = ballsRef.current;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const cx = canvas.width / 2;
-    const cy = canvas.height / 2;
+    const dpr = window.devicePixelRatio || 1;
+    const cw = canvas.width / dpr;
+    const ch = canvas.height / dpr;
+    const cx = cw / 2;
+    const cy = ch / 2;
     const ringRadius = Math.min(cx, cy) * 0.65;
     const gapSize = s.gapSize;
-    const simSpeed = s.simulationSpeed;
+    const simSpeed = 1;
 
     ringAngleRef.current += s.ringRotationSpeed * s.ringRotationDirection * dt * simSpeed;
 
-    let escaped = 0;
+    const gapCenter = ringAngleRef.current;
+    const next: Ball[] = [];
+    let anyEscaped = false;
+
     for (const ball of balls) {
       if (ball.escaped) {
-        // Continue moving freely outside
         ball.x += ball.vx * dt * simSpeed;
         ball.y += ball.vy * dt * simSpeed;
-        // Add trail
         ball.trail.push({ x: ball.x, y: ball.y });
         if (ball.trail.length > TRAIL_LENGTH) ball.trail.shift();
+        if (performance.now() - ball.escapeTime < ESCAPE_EFFECT_MS) {
+          next.push(ball);
+        }
+        // else: gone permanently
         continue;
       }
 
-      // Update position
+      const prevX = ball.x;
+      const prevY = ball.y;
       ball.x += ball.vx * dt * simSpeed;
       ball.y += ball.vy * dt * simSpeed;
 
-      // Add trail
       ball.trail.push({ x: ball.x, y: ball.y });
       if (ball.trail.length > TRAIL_LENGTH) ball.trail.shift();
 
-      // Check distance from center
       const dist = Math.hypot(ball.x, ball.y);
+      const ballAngle = Math.atan2(ball.y, ball.x);
+      const prevDist = Math.hypot(prevX, prevY);
 
-      // Check collision with ring
-      if (dist + BALL_RADIUS > ringRadius - 2 && dist - BALL_RADIUS < ringRadius + 2) {
-        // Compute angle of ball relative to center
-        const ballAngle = Math.atan2(ball.y, ball.x);
-        // Gap center angle
-        const gapCenter = ringAngleRef.current;
-        // Normalize gap center
-        let gapAngle = gapCenter % (Math.PI * 2);
-        if (gapAngle < 0) gapAngle += Math.PI * 2;
-        let ballAng = ballAngle % (Math.PI * 2);
-        if (ballAng < 0) ballAng += Math.PI * 2;
-
-        // Check if ball is in gap
-        let diff = Math.abs(ballAng - gapAngle);
-        if (diff > Math.PI) diff = Math.PI * 2 - diff;
-        if (diff < gapSize / 2) {
-          // Escape!
-          ball.escaped = true;
-          ball.escapeTime = performance.now();
-          escaped++;
-          haptic('success');
-          playSound('win');
-        } else {
-          // Bounce off ring
-          // Normal vector at collision point
-          const nx = ball.x / dist;
-          const ny = ball.y / dist;
-          // Reflect velocity
-          const dot = ball.vx * nx + ball.vy * ny;
-          ball.vx -= 2 * dot * nx;
-          ball.vy -= 2 * dot * ny;
-          // Push ball out of ring
-          const overlap = ringRadius - dist;
-          ball.x += nx * overlap;
-          ball.y += ny * overlap;
-          // Add slight damping
-          ball.vx *= 0.95;
-          ball.vy *= 0.95;
+      // Determine the angle at which the ball crossed the ring (for gap accuracy)
+      let crossAngle = ballAngle;
+      let crossed = false;
+      if (prevDist < ringRadius && dist >= ringRadius) {
+        const dx = ball.x - prevX;
+        const dy = ball.y - prevY;
+        const a = dx * dx + dy * dy;
+        const b = 2 * (prevX * dx + prevY * dy);
+        const c = prevX * prevX + prevY * prevY - ringRadius * ringRadius;
+        const disc = b * b - 4 * a * c;
+        if (disc >= 0 && a > 0) {
+          const sqrt = Math.sqrt(disc);
+          const t1 = (-b - sqrt) / (2 * a);
+          const t2 = (-b + sqrt) / (2 * a);
+          let t = -1;
+          for (const cand of [t1, t2]) {
+            if (cand >= 0 && cand <= 1) { t = cand; break; }
+          }
+          if (t >= 0) {
+            const cxp = prevX + t * dx;
+            const cyp = prevY + t * dy;
+            crossAngle = Math.atan2(cyp, cxp);
+            crossed = true;
+          }
         }
       }
 
-      // Also check if ball is inside and hits inner boundary
-      if (dist + BALL_RADIUS > ringRadius + 2) {
-        // Push back inside
-        const nx = ball.x / dist;
-        const ny = ball.y / dist;
-        ball.x = nx * (ringRadius - BALL_RADIUS - 1);
-        ball.y = ny * (ringRadius - BALL_RADIUS - 1);
-        // Reflect
-        const dot = ball.vx * nx + ball.vy * ny;
-        ball.vx -= 2 * dot * nx;
-        ball.vy -= 2 * dot * ny;
-        ball.vx *= 0.95;
-        ball.vy *= 0.95;
+      // Collision with ring boundary
+      if (dist + BALL_RADIUS >= ringRadius) {
+        const testAngle = crossed ? crossAngle : ballAngle;
+        const inGap = angularDist(testAngle, gapCenter) < gapSize / 2;
+
+        if (inGap) {
+          // Allow passage; escape when fully outside
+          if (dist > ringRadius + BALL_RADIUS) {
+            ball.escaped = true;
+            ball.escapeTime = performance.now();
+            escapedCountRef.current++;
+            anyEscaped = true;
+            next.push(ball);
+          } else {
+            next.push(ball);
+          }
+        } else {
+          // Solid wall: bounce
+          const nx = crossed ? Math.cos(crossAngle) : (dist > 0 ? ball.x / dist : 1);
+          const ny = crossed ? Math.sin(crossAngle) : (dist > 0 ? ball.y / dist : 0);
+          const dot = ball.vx * nx + ball.vy * ny;
+          if (dot > 0) {
+            ball.vx -= 2 * dot * nx;
+            ball.vy -= 2 * dot * ny;
+          }
+          // Push back inside
+          ball.x = nx * (ringRadius - BALL_RADIUS - 1);
+          ball.y = ny * (ringRadius - BALL_RADIUS - 1);
+
+          // Split into 2 if under cap
+          const speed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
+          const baseAngle = Math.atan2(ball.vy, ball.vx);
+
+          if (next.length + 2 <= MAX_BALLS) {
+            for (const off of [-SPLIT_SPREAD, SPLIT_SPREAD]) {
+              const a = baseAngle + off;
+              next.push({
+                x: ball.x,
+                y: ball.y,
+                vx: Math.cos(a) * speed,
+                vy: Math.sin(a) * speed,
+                color: ball.color,
+                escaped: false,
+                escapeTime: 0,
+                trail: [...ball.trail],
+              });
+            }
+          } else {
+            next.push(ball);
+          }
+        }
+      } else {
+        next.push(ball);
       }
+
+      void prevX; void prevY;
     }
 
-    escapedCountRef.current += escaped;
+    ballsRef.current = next;
+    setBallCountLive(next.filter((b) => !b.escaped).length + next.filter((b) => b.escaped).length);
+    if (anyEscaped) {
+      haptic('success');
+      playSound('win');
+    }
     setEscapedCount(escapedCountRef.current);
   }, []);
 
@@ -239,7 +291,7 @@ export function EscapeTheRingScreen({
 
     const ctx2 = canvas.getContext('2d');
     if (!ctx2) return;
-    ctx2.scale(dpr, dpr);
+    ctx2.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const cx = w / 2;
     const cy = h / 2;
@@ -250,20 +302,17 @@ export function EscapeTheRingScreen({
     ctx2.fillStyle = '#0a0e1a';
     ctx2.fillRect(0, 0, w, h);
 
-    // Subtle radial gradient
     const grad = ctx2.createRadialGradient(cx, cy, 0, cx, cy, ringRadius * 1.5);
     grad.addColorStop(0, 'rgba(139, 92, 246, 0.08)');
     grad.addColorStop(1, 'rgba(10, 14, 26, 0)');
     ctx2.fillStyle = grad;
     ctx2.fillRect(0, 0, w, h);
 
-    // Draw ring with gap
     const gapSize = s.gapSize;
     const gapCenter = ringAngleRef.current;
     const startAngle = gapCenter + gapSize / 2;
     const endAngle = gapCenter + Math.PI * 2 - gapSize / 2;
 
-    // Glowing ring
     ctx2.shadowBlur = 15;
     ctx2.shadowColor = '#8b5cf6';
     ctx2.strokeStyle = '#8b5cf6';
@@ -272,7 +321,6 @@ export function EscapeTheRingScreen({
     ctx2.arc(cx, cy, ringRadius, startAngle, endAngle);
     ctx2.stroke();
 
-    // Gap indicator (brighter)
     ctx2.shadowBlur = 20;
     ctx2.shadowColor = '#22d3ee';
     ctx2.strokeStyle = '#22d3ee';
@@ -281,12 +329,9 @@ export function EscapeTheRingScreen({
     ctx2.arc(cx, cy, ringRadius, gapCenter - gapSize / 2, gapCenter + gapSize / 2);
     ctx2.stroke();
 
-    // Reset shadow
     ctx2.shadowBlur = 0;
 
-    // Draw balls
     for (const ball of ballsRef.current) {
-      // Trail
       if (ball.trail.length > 1) {
         ctx2.strokeStyle = ball.color;
         ctx2.lineWidth = 2;
@@ -300,7 +345,6 @@ export function EscapeTheRingScreen({
         ctx2.globalAlpha = 1;
       }
 
-      // Ball
       ctx2.shadowBlur = 10;
       ctx2.shadowColor = ball.color;
       ctx2.fillStyle = ball.color;
@@ -309,9 +353,8 @@ export function EscapeTheRingScreen({
       ctx2.fill();
       ctx2.shadowBlur = 0;
 
-      // Escape effect
-      if (ball.escaped && performance.now() - ball.escapeTime < 500) {
-        const t = (performance.now() - ball.escapeTime) / 500;
+      if (ball.escaped && performance.now() - ball.escapeTime < ESCAPE_EFFECT_MS) {
+        const t = (performance.now() - ball.escapeTime) / ESCAPE_EFFECT_MS;
         ctx2.strokeStyle = ball.color;
         ctx2.lineWidth = 2;
         ctx2.globalAlpha = 1 - t;
@@ -353,38 +396,6 @@ export function EscapeTheRingScreen({
     setSettings((prev) => ({ ...prev, [key]: value }));
   };
 
-  const handleBallCountChange = (count: number) => {
-    handleSettingChange('ballCount', count);
-  };
-
-  const handleBallSpeedChange = (speed: number) => {
-    handleSettingChange('ballSpeed', speed);
-  };
-
-  const handleRingRotationSpeedChange = (speed: number) => {
-    handleSettingChange('ringRotationSpeed', speed);
-  };
-
-  const handleRingRotationDirectionToggle = () => {
-    handleSettingChange('ringRotationDirection', settings.ringRotationDirection === 1 ? -1 : 1);
-  };
-
-  const handleGapSizeChange = (size: number) => {
-    handleSettingChange('gapSize', size);
-  };
-
-  const handleSimulationSpeedChange = (speed: number) => {
-    handleSettingChange('simulationSpeed', speed);
-  };
-
-  const handleBallColorChange = (index: number, color: string) => {
-    setSettings((prev) => {
-      const colors = [...prev.ballColors];
-      colors[index] = color;
-      return { ...prev, ballColors: colors };
-    });
-  };
-
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
@@ -402,8 +413,8 @@ export function EscapeTheRingScreen({
       {showSettings && (
         <div className="rounded-3xl bg-panel p-4 shadow-card space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs text-slate-400">Balls escaped</span>
-            <span className="text-sm font-bold text-neon-cyan">{escapedCount} / {totalBalls}</span>
+            <span className="text-xs text-slate-400">Balls</span>
+            <span className="text-sm font-bold text-neon-cyan">{ballCountLive} | escaped {escapedCount}</span>
           </div>
 
           <div className="space-y-2">
@@ -411,14 +422,9 @@ export function EscapeTheRingScreen({
               <label className="text-xs text-slate-400">Ball count</label>
               <span className="text-xs font-bold text-white">{settings.ballCount}</span>
             </div>
-            <input
-              type="range"
-              min="1"
-              max="20"
-              value={settings.ballCount}
-              onChange={(e) => handleBallCountChange(parseInt(e.target.value))}
-              className="w-full"
-            />
+            <input type="range" min="1" max="10" value={settings.ballCount}
+              onChange={(e) => handleSettingChange('ballCount', parseInt(e.target.value))}
+              className="w-full" />
           </div>
 
           <div className="space-y-2">
@@ -426,15 +432,9 @@ export function EscapeTheRingScreen({
               <label className="text-xs text-slate-400">Ball speed</label>
               <span className="text-xs font-bold text-white">{settings.ballSpeed}</span>
             </div>
-            <input
-              type="range"
-              min="50"
-              max="500"
-              step="10"
-              value={settings.ballSpeed}
-              onChange={(e) => handleBallSpeedChange(parseInt(e.target.value))}
-              className="w-full"
-            />
+            <input type="range" min="100" max="400" step="10" value={settings.ballSpeed}
+              onChange={(e) => handleSettingChange('ballSpeed', parseInt(e.target.value))}
+              className="w-full" />
           </div>
 
           <div className="space-y-2">
@@ -442,23 +442,15 @@ export function EscapeTheRingScreen({
               <label className="text-xs text-slate-400">Ring rotation speed</label>
               <span className="text-xs font-bold text-white">{settings.ringRotationSpeed.toFixed(1)}</span>
             </div>
-            <input
-              type="range"
-              min="0"
-              max="3"
-              step="0.1"
-              value={settings.ringRotationSpeed}
-              onChange={(e) => handleRingRotationSpeedChange(parseFloat(e.target.value))}
-              className="w-full"
-            />
+            <input type="range" min="0" max="3" step="0.1" value={settings.ringRotationSpeed}
+              onChange={(e) => handleSettingChange('ringRotationSpeed', parseFloat(e.target.value))}
+              className="w-full" />
           </div>
 
           <div className="flex items-center justify-between">
             <label className="text-xs text-slate-400">Ring direction</label>
-            <button
-              onClick={handleRingRotationDirectionToggle}
-              className="rounded-xl bg-navy px-3 py-1.5 text-xs font-bold text-white active:scale-95"
-            >
+            <button onClick={() => handleSettingChange('ringRotationDirection', settings.ringRotationDirection === 1 ? -1 : 1)}
+              className="rounded-xl bg-navy px-3 py-1.5 text-xs font-bold text-white active:scale-95">
               {settings.ringRotationDirection === 1 ? '↻ Clockwise' : '↺ Counter'}
             </button>
           </div>
@@ -468,62 +460,9 @@ export function EscapeTheRingScreen({
               <label className="text-xs text-slate-400">Gap size</label>
               <span className="text-xs font-bold text-white">{(settings.gapSize * 57.3).toFixed(0)}°</span>
             </div>
-            <input
-              type="range"
-              min="0.1"
-              max="1.2"
-              step="0.05"
-              value={settings.gapSize}
-              onChange={(e) => handleGapSizeChange(parseFloat(e.target.value))}
-              className="w-full"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs text-slate-400">Simulation speed</label>
-              <span className="text-xs font-bold text-white">{settings.simulationSpeed.toFixed(1)}x</span>
-            </div>
-            <input
-              type="range"
-              min="0.25"
-              max="2"
-              step="0.25"
-              value={settings.simulationSpeed}
-              onChange={(e) => handleSimulationSpeedChange(parseFloat(e.target.value))}
-              className="w-full"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs text-slate-400">Ball colours</label>
-            <div className="flex gap-2 flex-wrap">
-              {settings.ballColors.map((color, i) => (
-                <input
-                  key={i}
-                  type="color"
-                  value={color}
-                  onChange={(e) => handleBallColorChange(i, e.target.value)}
-                  className="w-8 h-8 rounded-lg cursor-pointer border-2 border-white/20"
-                />
-              ))}
-              {settings.ballColors.length < 10 && (
-                <button
-                  onClick={() => setSettings((prev) => ({ ...prev, ballColors: [...prev.ballColors, '#ffffff'] }))}
-                  className="w-8 h-8 rounded-lg bg-navy text-white text-xs font-bold"
-                >
-                  +
-                </button>
-              )}
-              {settings.ballColors.length > 1 && (
-                <button
-                  onClick={() => setSettings((prev) => ({ ...prev, ballColors: prev.ballColors.slice(0, -1) }))}
-                  className="w-8 h-8 rounded-lg bg-navy text-white text-xs font-bold"
-                >
-                  −
-                </button>
-              )}
-            </div>
+            <input type="range" min="0.2" max="1.0" step="0.05" value={settings.gapSize}
+              onChange={(e) => handleSettingChange('gapSize', parseFloat(e.target.value))}
+              className="w-full" />
           </div>
         </div>
       )}
@@ -536,33 +475,25 @@ export function EscapeTheRingScreen({
 
       <div className="flex gap-2">
         {phase === 'idle' && (
-          <button
-            onClick={start}
-            className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]"
-          >
+          <button onClick={start}
+            className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]">
             ▶ Start
           </button>
         )}
         {phase === 'running' && (
-          <button
-            onClick={pause}
-            className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]"
-          >
+          <button onClick={pause}
+            className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]">
             ⏸ Pause
           </button>
         )}
         {phase === 'paused' && (
-          <button
-            onClick={resume}
-            className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]"
-          >
+          <button onClick={resume}
+            className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]">
             ▶ Resume
           </button>
         )}
-        <button
-          onClick={reset}
-          className="flex-1 rounded-xl bg-navy py-3 text-base font-bold text-slate-300 active:scale-95"
-        >
+        <button onClick={reset}
+          className="flex-1 rounded-xl bg-navy py-3 text-base font-bold text-slate-300 active:scale-95">
           ↻ Reset
         </button>
       </div>
