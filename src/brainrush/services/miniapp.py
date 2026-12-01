@@ -52,6 +52,7 @@ GAME_TYPE_PERFECT_SECOND = perfect.GAME_TYPE
 GAME_TYPE_MAZE_RACE = maze.GAME_TYPE
 GAME_TYPE_FOCUS_RUSH = "focus_rush"
 GAME_TYPE_PAINT_MIX = "paint_mix"
+GAME_TYPE_ESCAPE_THE_RING = "escape_the_ring"
 
 # Sessions left `started` longer than this are dead (app closed, failed
 # submit, lobby exit without cancel): genuinely active games finish in
@@ -69,13 +70,13 @@ def _default_max_attempts(game_type: str) -> int:
     Stateless games receive 1 so the constraint is never violated; the public
     view may still render 0 attempts since gameplay is frontend-only.
     """
-    if game_type == GAME_TYPE_PAINT_MIX:
+    if game_type == GAME_TYPE_PAINT_MIX or game_type == GAME_TYPE_ESCAPE_THE_RING:
         return 1
     # All other playable types already supply a concrete >= 1 value from their
     # respective configs, but we guard against a future slip-up.
     raise ValueError(f"unknown game_type {game_type!r}; cannot compute default max_attempts")
 
-PLAYABLE_GAME_TYPES = frozenset({GAME_TYPE_NUMBER_GUESSING, GAME_TYPE_COLOR_SEQUENCE, GAME_TYPE_REFLEX_RUSH, GAME_TYPE_PERFECT_SECOND, GAME_TYPE_MAZE_RACE, GAME_TYPE_FOCUS_RUSH, GAME_TYPE_PAINT_MIX})
+PLAYABLE_GAME_TYPES = frozenset({GAME_TYPE_NUMBER_GUESSING, GAME_TYPE_COLOR_SEQUENCE, GAME_TYPE_REFLEX_RUSH, GAME_TYPE_PERFECT_SECOND, GAME_TYPE_MAZE_RACE, GAME_TYPE_FOCUS_RUSH, GAME_TYPE_PAINT_MIX, GAME_TYPE_ESCAPE_THE_RING})
 
 DIFFICULTIES: dict[str, guessing.NumberGuessingConfig] = {
     "easy": guessing.NumberGuessingConfig(max_attempts=15),
@@ -221,6 +222,13 @@ CATALOG = [
         "id": "paint_mix",
         "title": "Paint Mix",
         "description": "Relax and mix two paint colors together. Watch them pour, blend, and reveal a new color.",
+        "playable": True,
+        "difficulties": [],
+    },
+    {
+        "id": "escape_the_ring",
+        "title": "Escape the Ring",
+        "description": "Watch balls bounce inside a rotating ring and escape through the gap.",
         "playable": True,
         "difficulties": [],
     },
@@ -467,11 +475,9 @@ def _active_view(state, service) -> dict | None:
             "finished": False,
             "result": None,
         }
-    if state.game_type == GAME_TYPE_PAINT_MIX:
-        # Paint Mix has no resumable progress: colours and the mixing
-        # animation live only in the client. Never advertise it in the
-        # dashboard's "resume" list (a stale session is simply abandoned by
-        # the next expiry sweep / new start).
+    if state.game_type == GAME_TYPE_PAINT_MIX or state.game_type == GAME_TYPE_ESCAPE_THE_RING:
+        # Stateless frontend games have no resumable progress. Never advertise
+        # them in the dashboard's "resume" list.
         return None
     return _public_view(state, list(state.guesses or []))
 
@@ -599,6 +605,9 @@ class MiniappGameService:
         elif game_type == GAME_TYPE_PAINT_MIX:
             # Relaxing, stateless, no difficulty tiers: ignore the argument.
             pass
+        elif game_type == GAME_TYPE_ESCAPE_THE_RING:
+            # Stateless frontend simulation: ignore the argument.
+            pass
         else:
             _config_for(difficulty)  # fail fast, before any DB work
         async with self.session.begin():
@@ -649,6 +658,17 @@ class MiniappGameService:
                     difficulty="easy",
                     secret=0,
                     max_attempts=_default_max_attempts(GAME_TYPE_PAINT_MIX),
+                )
+                return _paint_public_view(state)
+            if game_type == GAME_TYPE_ESCAPE_THE_RING:
+                # Escape the Ring is stateless and frontend-driven.
+                state = await self.states.create(
+                    user_id=user_id,
+                    session_id=db_row.id,
+                    game_type=GAME_TYPE_ESCAPE_THE_RING,
+                    difficulty="easy",
+                    secret=0,
+                    max_attempts=_default_max_attempts(GAME_TYPE_ESCAPE_THE_RING),
                 )
                 return _paint_public_view(state)
             config = _config_for(difficulty)

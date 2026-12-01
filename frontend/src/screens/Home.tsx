@@ -95,7 +95,7 @@ export function HomeScreen({
               onClick={() => onResume(g.game_type, g.session_id)}
               className="mt-1 flex w-full items-center justify-between rounded-xl bg-panel px-3 py-2.5 text-sm font-semibold text-white active:scale-[0.99]"
             >
-              <span>{g.game_type === 'color_sequence' ? '🎨' : g.game_type === 'reflex_rush' ? '👆' : g.game_type === 'perfect_second' ? '⏱️' : g.game_type === 'paint_mix' ? '🖌️' : '🔢'} {gameTitle(g.game_type)} · {g.difficulty}</span>
+              <span>{g.game_type === 'color_sequence' ? '🎨' : g.game_type === 'reflex_rush' ? '👆' : g.game_type === 'perfect_second' ? '⏱️' : g.game_type === 'paint_mix' ? '🖌️' : g.game_type === 'escape_the_ring' ? '⭕' : '🔢'} {gameTitle(g.game_type)} · {g.difficulty}</span>
               <span className="text-neon-cyan">{resumeHint(g)} →</span>
             </button>
           ))}

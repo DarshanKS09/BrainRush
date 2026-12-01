@@ -115,6 +115,16 @@ function PaintMixIcon({ className }: IconProps) {
   );
 }
 
+function EscapeTheRingIcon({ className }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 12l2 2" />
+      <circle cx="15" cy="15" r="1.5" fill="currentColor" />
+    </svg>
+  );
+}
+
 const GAME_ICONS: Record<string, React.ComponentType<IconProps>> = {
   number_guessing: NumberGuessingIcon,
   color_sequence: ColorSequenceIcon,
@@ -127,6 +137,7 @@ const GAME_ICONS: Record<string, React.ComponentType<IconProps>> = {
   word_puzzle: WordPuzzleIcon,
   focus_rush: FocusRushIcon,
   paint_mix: PaintMixIcon,
+  escape_the_ring: EscapeTheRingIcon,
 };
 
 function DefaultIcon({ className }: IconProps) {
