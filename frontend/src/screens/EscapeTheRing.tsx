@@ -16,7 +16,6 @@ type Ball = {
 };
 
 type Settings = {
-  ballCount: number;
   ballSpeed: number;
   ringRotationSpeed: number;
   ringRotationDirection: 1 | -1;
@@ -26,7 +25,6 @@ type Settings = {
 };
 
 const DEFAULT_SETTINGS: Settings = {
-  ballCount: 5,
   ballSpeed: 200,
   ringRotationSpeed: 1.0,
   ringRotationDirection: 1,
@@ -80,7 +78,7 @@ export function EscapeTheRingScreen({
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [showSettings, setShowSettings] = useState(true);
   const [escapedCount, setEscapedCount] = useState(0);
-  const [ballCountLive, setBallCountLive] = useState(DEFAULT_SETTINGS.ballCount);
+  const [ballCountLive, setBallCountLive] = useState(1);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -93,28 +91,26 @@ export function EscapeTheRingScreen({
   const initBalls = useCallback(() => {
     const s = settingsRef.current;
     const balls: Ball[] = [];
-    for (let i = 0; i < s.ballCount; i++) {
-      const angle = (Math.PI * 2 * i) / s.ballCount;
-      const r = 40;
-      const x = Math.cos(angle) * r;
-      const y = Math.sin(angle) * r;
-      const speed = s.ballSpeed;
-      const dirAngle = Math.random() * Math.PI * 2;
-      balls.push({
-        x,
-        y,
-        vx: Math.cos(dirAngle) * speed,
-        vy: Math.sin(dirAngle) * speed,
-        color: s.ballColor,
-        escaped: false,
-        escapeTime: 0,
-      });
-    }
+    const angle = Math.PI / 2;
+    const r = 40;
+    const x = Math.cos(angle) * r;
+    const y = Math.sin(angle) * r;
+    const speed = s.ballSpeed;
+    const dirAngle = Math.random() * Math.PI * 2;
+    balls.push({
+      x,
+      y,
+      vx: Math.cos(dirAngle) * speed,
+      vy: Math.sin(dirAngle) * speed,
+      color: s.ballColor,
+      escaped: false,
+      escapeTime: 0,
+    });
     ballsRef.current = balls;
     ringAngleRef.current = 0;
     escapedCountRef.current = 0;
     setEscapedCount(0);
-    setBallCountLive(s.ballCount);
+    setBallCountLive(1);
   }, []);
 
   const start = useCallback(() => {
@@ -147,7 +143,7 @@ export function EscapeTheRingScreen({
     const ch = canvas.height / dpr;
     const cx = cw / 2;
     const cy = ch / 2;
-    const ringRadius = Math.min(cx, cy) * 0.65;
+    const ringRadius = Math.min(cx, cy) * 0.75;
     const gapSize = s.gapSize;
     const simSpeed = 1;
 
@@ -264,7 +260,7 @@ export function EscapeTheRingScreen({
     }
 
     ballsRef.current = next;
-    setBallCountLive(next.filter((b) => !b.escaped).length + next.filter((b) => b.escaped).length);
+    setBallCountLive(next.filter((b) => !b.escaped).length);
     if (anyEscaped) {
       haptic('success');
       if (s.soundEnabled) playSound('win');
@@ -280,7 +276,7 @@ export function EscapeTheRingScreen({
     const dpr = window.devicePixelRatio || 1;
     const rect = container.getBoundingClientRect();
     const w = rect.width;
-    const h = Math.min(rect.width, window.innerHeight * 0.6);
+    const h = Math.max(rect.height, rect.width * 0.7);
     canvas.width = w * dpr;
     canvas.height = h * dpr;
     canvas.style.width = w + 'px';
@@ -292,7 +288,7 @@ export function EscapeTheRingScreen({
 
     const cx = w / 2;
     const cy = h / 2;
-    const ringRadius = Math.min(cx, cy) * 0.65;
+    const ringRadius = Math.min(cx, cy) * 0.75;
     const s = settingsRef.current;
 
     // Dark background
@@ -311,16 +307,21 @@ export function EscapeTheRingScreen({
     const endAngle = gapCenter + Math.PI * 2 - gapSize / 2;
 
     ctx2.strokeStyle = '#8b5cf6';
-    ctx2.lineWidth = 3;
+    ctx2.lineWidth = 3.3;
     ctx2.beginPath();
     ctx2.arc(cx, cy, ringRadius, startAngle, endAngle);
     ctx2.stroke();
 
-    ctx2.strokeStyle = '#22d3ee';
-    ctx2.lineWidth = 4;
-    ctx2.beginPath();
-    ctx2.arc(cx, cy, ringRadius, gapCenter - gapSize / 2, gapCenter + gapSize / 2);
-    ctx2.stroke();
+    // Gap is genuinely transparent - nothing drawn, background shows through
+
+    // Draw ball count counter below ring centre, near bottom inside circle
+    const activeBallCount = ballsRef.current.filter((b) => !b.escaped).length;
+    ctx2.fillStyle = '#e2e8f0';
+    ctx2.font = 'bold 14px system-ui, -apple-system, sans-serif';
+    ctx2.textAlign = 'center';
+    ctx2.textBaseline = 'middle';
+    const counterY = cy + ringRadius * 0.55;
+    ctx2.fillText(`${activeBallCount}`, cx, counterY);
 
     for (const ball of ballsRef.current) {
       ctx2.fillStyle = ball.color;
@@ -360,8 +361,8 @@ export function EscapeTheRingScreen({
     setSettings((prev) => ({ ...prev, [key]: value }));
   };
 
-  return (
-    <div className="space-y-3">
+      return (
+    <div className="flex flex-col h-full space-y-3">
       <div className="flex items-center justify-between">
         <button onClick={onExit} className="rounded-xl bg-panel px-3 py-1.5 text-sm font-semibold text-slate-300 active:scale-95" aria-label="Back to lobby">
           ← Lobby
@@ -374,21 +375,11 @@ export function EscapeTheRingScreen({
         </button>
       </div>
 
-      {showSettings && (
-        <div className="rounded-3xl bg-panel p-4 shadow-card space-y-3">
+      {showSettings ? (
+        <div className="rounded-3xl bg-panel p-4 shadow-card space-y-3 flex-1">
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400">Balls</span>
             <span className="text-sm font-bold text-neon-cyan">{ballCountLive} | escaped {escapedCount}</span>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs text-slate-400">Ball count</label>
-              <span className="text-xs font-bold text-white">{settings.ballCount}</span>
-            </div>
-            <input type="range" min="1" max="10" value={settings.ballCount}
-              onChange={(e) => handleSettingChange('ballCount', parseInt(e.target.value))}
-              className="w-full" />
           </div>
 
           <div className="space-y-2">
@@ -471,37 +462,36 @@ export function EscapeTheRingScreen({
             </button>
           </div>
         </div>
-      )}
+      ) : null}
 
-      <div className="rounded-3xl bg-panel p-3 shadow-card">
-        <div ref={containerRef} className="relative w-full">
-          <canvas ref={canvasRef} className="block rounded-2xl" />
+      <div className="flex-1 flex flex-col items-center justify-center space-y-2">
+        <div ref={containerRef} className="relative w-full h-full flex-shrink-0">
+          <canvas ref={canvasRef} className="block rounded-2xl absolute inset-0" />
         </div>
-      </div>
-
-      <div className="flex gap-2">
-        {phase === 'idle' && (
-          <button onClick={start}
-            className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]">
-            ▶ Start
+        <div className="flex gap-2 w-full max-w-md">
+          {phase === 'idle' && (
+            <button onClick={start}
+              className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]">
+              ▶ Start
+            </button>
+          )}
+          {phase === 'running' && (
+            <button onClick={pause}
+              className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]">
+              ⏸ Pause
+            </button>
+          )}
+          {phase === 'paused' && (
+            <button onClick={resume}
+              className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]">
+              ▶ Resume
+            </button>
+          )}
+          <button onClick={reset}
+            className="flex-1 rounded-xl bg-navy py-3 text-base font-bold text-slate-300 active:scale-95">
+            ↻ Reset
           </button>
-        )}
-        {phase === 'running' && (
-          <button onClick={pause}
-            className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]">
-            ⏸ Pause
-          </button>
-        )}
-        {phase === 'paused' && (
-          <button onClick={resume}
-            className="flex-1 rounded-xl bg-gradient-to-r from-neon-purple to-neon-cyan py-3 text-base font-bold text-white shadow-glow active:scale-[0.99]">
-            ▶ Resume
-          </button>
-        )}
-        <button onClick={reset}
-          className="flex-1 rounded-xl bg-navy py-3 text-base font-bold text-slate-300 active:scale-95">
-          ↻ Reset
-        </button>
+        </div>
       </div>
     </div>
   );
