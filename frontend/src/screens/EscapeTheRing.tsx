@@ -149,8 +149,6 @@ export function EscapeTheRingScreen({
     const cw = canvas.clientWidth;
     const ch = canvas.clientHeight;
     if (cw <= 0 || ch <= 0) return;
-    const cx = cw / 2;
-    const cy = ch / 2;
     const ringRadius = Math.max(0, Math.min(cw, ch) * 0.42);
     const gapSize = s.gapSize;
     const simSpeed = 1;
