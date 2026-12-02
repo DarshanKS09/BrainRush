@@ -144,12 +144,14 @@ export function EscapeTheRingScreen({
     const balls = ballsRef.current;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = window.devicePixelRatio || 1;
-    const cw = canvas.width / dpr;
-    const ch = canvas.height / dpr;
+    // Use the canvas's actual CSS-pixel dimensions. These dimensions are
+    // updated by ResizeObserver, so physics and rendering share one geometry.
+    const cw = canvas.clientWidth;
+    const ch = canvas.clientHeight;
+    if (cw <= 0 || ch <= 0) return;
     const cx = cw / 2;
     const cy = ch / 2;
-    const ringRadius = Math.min(cx, cy) * 0.75;
+    const ringRadius = Math.max(0, Math.min(cw, ch) * 0.42);
     const gapSize = s.gapSize;
     const simSpeed = 1;
 
@@ -282,11 +284,17 @@ export function EscapeTheRingScreen({
     const dpr = window.devicePixelRatio || 1;
     const rect = container.getBoundingClientRect();
     const w = rect.width;
-    const h = Math.max(rect.height, rect.width * 0.7);
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-    canvas.style.width = w + 'px';
-    canvas.style.height = h + 'px';
+    const h = rect.height;
+    if (w <= 0 || h <= 0) return;
+
+    // Resize the backing store only when the element size changes. Resizing
+    // it on every animation frame clears the canvas and causes layout churn.
+    const pixelWidth = Math.round(w * dpr);
+    const pixelHeight = Math.round(h * dpr);
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+    }
 
     const ctx2 = canvas.getContext('2d');
     if (!ctx2) return;
@@ -294,7 +302,9 @@ export function EscapeTheRingScreen({
 
     const cx = w / 2;
     const cy = h / 2;
-    const ringRadius = Math.min(cx, cy) * 0.75;
+    // Fill most of the available short dimension while leaving a safe margin.
+    // The ring stays exactly centered in the real simulation container.
+    const ringRadius = Math.min(w, h) * 0.42;
     const s = settingsRef.current;
 
     // Dark background
@@ -358,17 +368,22 @@ export function EscapeTheRingScreen({
   }, [loop]);
 
   useEffect(() => {
-    const handleResize = () => draw();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [draw]);
+    const container = containerRef.current;
+    if (!container) return;
 
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => {
+    // Observe the actual simulation viewport. This catches flex-layout changes
+    // when settings are hidden/shown, as well as orientation and window changes.
+    const observer = new ResizeObserver(() => {
       draw();
     });
-    return () => cancelAnimationFrame(raf);
-  }, [showSettings, draw]);
+    observer.observe(container);
+    const raf = requestAnimationFrame(draw);
+
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(raf);
+    };
+  }, [draw, showSettings]);
 
   const handleSettingChange = (key: keyof Settings, value: any) => {
     setSettings((prev) => ({ ...prev, [key]: value }));
@@ -393,8 +408,8 @@ export function EscapeTheRingScreen({
   };
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="flex items-center justify-between">
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center justify-between">
         <button onClick={onExit} className="rounded-xl bg-panel px-3 py-1.5 text-sm font-semibold text-slate-300 active:scale-95" aria-label="Back to lobby">
           ← Lobby
         </button>
@@ -407,7 +422,7 @@ export function EscapeTheRingScreen({
       </div>
 
       {showSettings ? (
-        <div className="rounded-3xl bg-panel p-4 shadow-card space-y-3 flex-1">
+        <div className="min-h-0 flex-1 overflow-y-auto rounded-3xl bg-panel p-4 shadow-card space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400">Balls</span>
             <span className="text-sm font-bold text-neon-cyan">{ballCountLive} | escaped {escapedCount}</span>
@@ -462,9 +477,8 @@ export function EscapeTheRingScreen({
                   type="button"
                   onClick={() => handleSettingChange('ballColor', c)}
                   aria-label={`Ball colour ${c}`}
-                  className={`h-7 w-7 rounded-full border-2 transition-transform active:scale-90 ${
-                    settings.ballColor.toLowerCase() === c.toLowerCase() ? 'border-white scale-110' : 'border-transparent'
-                  }`}
+                  className={`h-7 w-7 rounded-full border-2 transition-transform active:scale-90 ${settings.ballColor.toLowerCase() === c.toLowerCase() ? 'border-white scale-110' : 'border-transparent'
+                    }`}
                   style={{ background: c }}
                 />
               ))}
@@ -495,11 +509,11 @@ export function EscapeTheRingScreen({
         </div>
       ) : null}
 
-      <div className="flex-1 flex flex-col items-center justify-center">
-        <div ref={containerRef} className="relative w-full h-full flex-shrink-0">
+      <div className="flex min-h-0 min-w-0 flex-1 items-stretch justify-stretch overflow-hidden">
+        <div ref={containerRef} className="relative h-full min-h-0 w-full min-w-0 flex-1 overflow-hidden">
           <canvas
             ref={canvasRef}
-            className="block rounded-2xl absolute inset-0"
+            className="absolute inset-0 block h-full w-full rounded-2xl"
             style={{ touchAction: 'none' }}
             onPointerDown={handleCanvasPointerDown}
           />
