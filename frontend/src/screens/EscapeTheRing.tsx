@@ -142,14 +142,16 @@ export function EscapeTheRingScreen({
   const update = useCallback((dt: number) => {
     const s = settingsRef.current;
     const balls = ballsRef.current;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    // Use the canvas's actual CSS-pixel dimensions. These dimensions are
-    // updated by ResizeObserver, so physics and rendering share one geometry.
-    const cw = canvas.clientWidth;
-    const ch = canvas.clientHeight;
+    const container = containerRef.current;
+    if (!container) return;
+    // Use the simulation viewport, not the canvas backing-store dimensions.
+    // The container has a real minimum height, so this remains measurable
+    // even when its parent is a flex layout.
+    const viewport = container.getBoundingClientRect();
+    const cw = viewport.width;
+    const ch = viewport.height;
     if (cw <= 0 || ch <= 0) return;
-    const ringRadius = Math.max(0, Math.min(cw, ch) * 0.42);
+    const ringRadius = Math.min(cw, ch) * 0.38;
     const gapSize = s.gapSize;
     const simSpeed = 1;
 
@@ -302,7 +304,7 @@ export function EscapeTheRingScreen({
     const cy = h / 2;
     // Fill most of the available short dimension while leaving a safe margin.
     // The ring stays exactly centered in the real simulation container.
-    const ringRadius = Math.min(w, h) * 0.42;
+    const ringRadius = Math.min(w, h) * 0.38;
     const s = settingsRef.current;
 
     // Dark background
@@ -321,7 +323,7 @@ export function EscapeTheRingScreen({
     const endAngle = gapCenter + Math.PI * 2 - gapSize / 2;
 
     ctx2.strokeStyle = '#8b5cf6';
-    ctx2.lineWidth = 3.3;
+    ctx2.lineWidth = 3.63;
     ctx2.beginPath();
     ctx2.arc(cx, cy, ringRadius, startAngle, endAngle);
     ctx2.stroke();
@@ -334,7 +336,7 @@ export function EscapeTheRingScreen({
     ctx2.font = 'bold 14px system-ui, -apple-system, sans-serif';
     ctx2.textAlign = 'center';
     ctx2.textBaseline = 'middle';
-    const counterY = Math.min(cy + ringRadius + 20, h - 12);
+    const counterY = Math.min(cy + ringRadius + 18, h - 10);
     ctx2.fillText(`${activeBallCount}`, cx, counterY);
 
     for (const ball of ballsRef.current) {
@@ -406,7 +408,7 @@ export function EscapeTheRingScreen({
   };
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+    <div className="flex h-full min-h-[380px] min-w-0 flex-col overflow-hidden">
       <div className="flex shrink-0 items-center justify-between">
         <button onClick={onExit} className="rounded-xl bg-panel px-3 py-1.5 text-sm font-semibold text-slate-300 active:scale-95" aria-label="Back to lobby">
           ← Lobby
@@ -420,7 +422,7 @@ export function EscapeTheRingScreen({
       </div>
 
       {showSettings ? (
-        <div className="min-h-0 flex-1 overflow-y-auto rounded-3xl bg-panel p-4 shadow-card space-y-3">
+        <div className="max-h-[42%] min-h-0 shrink-0 overflow-y-auto rounded-3xl bg-panel p-4 shadow-card space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400">Balls</span>
             <span className="text-sm font-bold text-neon-cyan">{ballCountLive} | escaped {escapedCount}</span>
@@ -507,8 +509,8 @@ export function EscapeTheRingScreen({
         </div>
       ) : null}
 
-      <div className="flex min-h-0 min-w-0 flex-1 items-stretch justify-stretch overflow-hidden">
-        <div ref={containerRef} className="relative h-full min-h-0 w-full min-w-0 flex-1 overflow-hidden">
+      <div className="flex min-h-[220px] min-w-0 flex-1 items-stretch justify-stretch overflow-hidden">
+        <div ref={containerRef} className="relative h-full min-h-[220px] w-full min-w-0 flex-1 overflow-hidden">
           <canvas
             ref={canvasRef}
             className="absolute inset-0 block h-full w-full rounded-2xl"
