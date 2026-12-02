@@ -155,9 +155,12 @@ export function EscapeTheRingScreen({
     const gapSize = s.gapSize;
     const simSpeed = 1;
 
+    // Save the ring angle before increment, then update after processing.
+    const ringAngleStart = ringAngleRef.current;
     ringAngleRef.current += s.ringRotationSpeed * s.ringRotationDirection * dt * simSpeed;
 
-    const gapCenter = ringAngleRef.current;
+    const B = ringRadius - BALL_RADIUS; // collision boundary for ball centre
+
     const next: Ball[] = [];
     let anyEscaped = false;
 
@@ -174,82 +177,123 @@ export function EscapeTheRingScreen({
 
       const prevX = ball.x;
       const prevY = ball.y;
-      ball.x += ball.vx * dt * simSpeed;
-      ball.y += ball.vy * dt * simSpeed;
+      const newX = prevX + ball.vx * dt * simSpeed;
+      const newY = prevY + ball.vy * dt * simSpeed;
 
-      const dist = Math.hypot(ball.x, ball.y);
-      const ballAngle = Math.atan2(ball.y, ball.x);
       const prevDist = Math.hypot(prevX, prevY);
 
-      // Determine the angle at which the ball crossed the ring (for gap accuracy)
-      let crossAngle = ballAngle;
-      let crossed = false;
-      if (prevDist < ringRadius && dist >= ringRadius) {
-        const dx = ball.x - prevX;
-        const dy = ball.y - prevY;
-        const a = dx * dx + dy * dy;
+      // If ball is strictly outside the collision boundary, skip wall collision.
+      // Balls that passed through the gap or were repositioned inside will have prevDist < B.
+      if (prevDist > B) {
+        // No wall collision; just move ball.
+        ball.x = newX;
+        ball.y = newY;
+        // Check if fully escaped
+        const newDist = Math.hypot(ball.x, ball.y);
+        if (newDist > ringRadius + BALL_RADIUS) {
+          ball.escaped = true;
+          ball.escapeTime = performance.now();
+          escapedCountRef.current++;
+          anyEscaped = true;
+        }
+        next.push(ball);
+        continue;
+      }
+
+      // prevDist <= B: ball inside or at the collision boundary.
+      // Perform swept-circle collision detection against the boundary radius B.
+      const dx = newX - prevX;
+      const dy = newY - prevY;
+      const a = dx * dx + dy * dy;
+
+      let hit = false;
+      let impactX = 0;
+      let impactY = 0;
+      let impactT = -1;
+
+      if (a > 1e-12) {
         const b = 2 * (prevX * dx + prevY * dy);
-        const c = prevX * prevX + prevY * prevY - ringRadius * ringRadius;
+        const c = prevX * prevX + prevY * prevY - B * B;
         const disc = b * b - 4 * a * c;
-        if (disc >= 0 && a > 0) {
-          const sqrt = Math.sqrt(disc);
-          const t1 = (-b - sqrt) / (2 * a);
-          const t2 = (-b + sqrt) / (2 * a);
-          let t = -1;
-          for (const cand of [t1, t2]) {
-            if (cand >= 0 && cand <= 1) { t = cand; break; }
-          }
-          if (t >= 0) {
-            const cxp = prevX + t * dx;
-            const cyp = prevY + t * dy;
-            crossAngle = Math.atan2(cyp, cxp);
-            crossed = true;
+
+        if (disc >= 0) {
+          const sqrtDisc = Math.sqrt(disc);
+          const t1 = (-b - sqrtDisc) / (2 * a);
+          const t2 = (-b + sqrtDisc) / (2 * a);
+
+          // Find the smallest t in [0,1] where the ball is moving outward.
+          for (const t of [t1, t2]) {
+            if (t >= 0 && t <= 1) {
+              const px = prevX + t * dx;
+              const py = prevY + t * dy;
+              const pd = Math.hypot(px, py) || 1;
+              const nx = px / pd; // outward radial normal
+              const ny = py / pd;
+              const dot = ball.vx * nx + ball.vy * ny;
+              if (dot > 0) {
+                // Collision detected at this impact point.
+                impactT = t;
+                impactX = px;
+                impactY = py;
+                hit = true;
+                break;
+              }
+            }
           }
         }
       }
 
-      // Collision with ring boundary
-      if (dist + BALL_RADIUS >= ringRadius) {
-        const testAngle = crossed ? crossAngle : ballAngle;
-        const inGap = angularDist(testAngle, gapCenter) < gapSize / 2;
+      if (hit) {
+        // Compute impact angle and gap at impact time.
+        const impactAngle = Math.atan2(impactY, impactX);
+        // Ring angle at impact time: start + rotation * t * dt
+        const rotInc = s.ringRotationSpeed * s.ringRotationDirection * impactT * dt * simSpeed;
+        const impactRingAngle = normAngle(ringAngleStart + rotInc);
+        const inGap = angularDist(impactAngle, impactRingAngle) < gapSize / 2;
 
         if (inGap) {
-          // Allow passage; escape when fully outside
-          if (dist > ringRadius + BALL_RADIUS) {
+          // Let the ball pass through the gap.
+          ball.x = newX;
+          ball.y = newY;
+          const newDist = Math.hypot(ball.x, ball.y);
+          // Check if fully escaped.
+          if (newDist > ringRadius + BALL_RADIUS) {
             ball.escaped = true;
             ball.escapeTime = performance.now();
             escapedCountRef.current++;
             anyEscaped = true;
-            next.push(ball);
-          } else {
-            next.push(ball);
           }
+          next.push(ball);
         } else {
-          // Solid wall: bounce
-          const nx = crossed ? Math.cos(crossAngle) : (dist > 0 ? ball.x / dist : 1);
-          const ny = crossed ? Math.sin(crossAngle) : (dist > 0 ? ball.y / dist : 0);
+          // Solid wall: bounce.
+          // Normal at impact point (unit outward).
+          const impactDist = Math.hypot(impactX, impactY) || 1;
+          const nx = impactX / impactDist;
+          const ny = impactY / impactDist;
+
+          // Reflect velocity using exact vector reflection formula.
           const dot = ball.vx * nx + ball.vy * ny;
           if (dot > 0) {
-            ball.vx -= 2 * dot * nx;
-            ball.vy -= 2 * dot * ny;
+            ball.vx = ball.vx - 2 * dot * nx;
+            ball.vy = ball.vy - 2 * dot * ny;
           }
-          // Push back inside
-          ball.x = nx * (ringRadius - BALL_RADIUS - 1);
-          ball.y = ny * (ringRadius - BALL_RADIUS - 1);
+          // Small epsilon to push ball inside the collision boundary.
+          const eps = 1.0;
+          ball.x = nx * (B - eps);
+          ball.y = ny * (B - eps);
 
-          // Metallic tap on solid boundary collision
+          // Metallic tap on solid boundary collision.
           if (s.soundEnabled) playSound('metallicTap');
 
-          // Split into 2 if under cap
+          // Split into 2 if under cap.
           const speed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
           const baseAngle = Math.atan2(ball.vy, ball.vx);
 
-          // Fan the two children apart instead of giving them almost parallel
-          // paths. Small independent angle/speed variation prevents repeated
-          // collisions from creating synchronized clusters.
+          // Count active balls: already queued in next + remaining in current balls after this one.
           const activeQueued = next.reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
+          const ballIndex = balls.indexOf(ball);
           const activeRemaining = balls
-            .slice(balls.indexOf(ball) + 1)
+            .slice(ballIndex + 1)
             .reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
 
           if (activeQueued + activeRemaining + 2 <= MAX_BALLS) {
@@ -271,15 +315,16 @@ export function EscapeTheRingScreen({
               });
             }
           } else {
-            // At the population limit, keep the reflected ball instead of
-            // creating more balls or allowing the simulation to grow unbounded.
+            // At the population limit, keep the reflected ball instead of creating more balls.
             next.push(ball);
           }
         }
       } else {
+        // No collision this frame; just move ball.
+        ball.x = newX;
+        ball.y = newY;
         next.push(ball);
       }
-
     }
 
     ballsRef.current = next;
@@ -501,8 +546,7 @@ export function EscapeTheRingScreen({
                   type="button"
                   onClick={() => handleSettingChange('ballColor', c)}
                   aria-label={`Ball colour ${c}`}
-                  className={`h-7 w-7 rounded-full border-2 transition-transform active:scale-90 ${settings.ballColor.toLowerCase() === c.toLowerCase() ? 'border-white scale-110' : 'border-transparent'
-                    }`}
+                  className={`h-7 w-7 rounded-full border-2 transition-transform active:scale-90 ${settings.ballColor.toLowerCase() === c.toLowerCase() ? 'border-white scale-110' : 'border-transparent'}`}
                   style={{ background: c }}
                 />
               ))}
