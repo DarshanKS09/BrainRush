@@ -408,7 +408,16 @@ export function EscapeTheRingScreen({
   };
 
   return (
-    <div className="flex h-full min-h-[380px] min-w-0 flex-col overflow-hidden">
+    <div
+      className="flex min-w-0 flex-col overflow-hidden"
+      style={{
+        // This screen starts below the BrainRush header and must occupy the
+        // remaining viewport; h-full alone collapses when an ancestor has
+        // auto height, leaving the canvas stuck at its 220px minimum.
+        height: 'calc(100dvh - 112px)',
+        minHeight: 380,
+      }}
+    >
       <div className="flex shrink-0 items-center justify-between">
         <button onClick={onExit} className="rounded-xl bg-panel px-3 py-1.5 text-sm font-semibold text-slate-300 active:scale-95" aria-label="Back to lobby">
           ← Lobby
