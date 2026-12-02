@@ -37,7 +37,7 @@ const COLOR_PRESETS = ['#22d3ee', '#8b5cf6', '#e879f9', '#fbbf24', '#34d399', '#
 const BALL_RADIUS = 6;
 const MAX_BALLS = 150;
 const ESCAPE_EFFECT_MS = 600;
-const SPLIT_SPREAD = 0.25; // radians
+const SPLIT_SPREAD = 0.68; // radians: wide fan so split balls don't travel as a tight pack
 
 function normAngle(a: number): number {
   let r = a % (Math.PI * 2);
@@ -244,20 +244,35 @@ export function EscapeTheRingScreen({
           const speed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
           const baseAngle = Math.atan2(ball.vy, ball.vx);
 
-          if (next.length + 2 <= MAX_BALLS) {
-            for (const off of [-SPLIT_SPREAD, SPLIT_SPREAD]) {
-              const a = baseAngle + off;
+          // Fan the two children apart instead of giving them almost parallel
+          // paths. Small independent angle/speed variation prevents repeated
+          // collisions from creating synchronized clusters.
+          const activeQueued = next.reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
+          const activeRemaining = balls
+            .slice(balls.indexOf(ball) + 1)
+            .reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
+
+          if (activeQueued + activeRemaining + 2 <= MAX_BALLS) {
+            const nxTangent = -ny;
+            const nyTangent = nx;
+            for (const side of [-1, 1]) {
+              const angleJitter = (Math.random() - 0.5) * 0.22;
+              const speedVariation = 0.94 + Math.random() * 0.12;
+              const a = baseAngle + side * SPLIT_SPREAD + angleJitter;
+              const tangentOffset = side * 2.5;
               next.push({
-                x: ball.x,
-                y: ball.y,
-                vx: Math.cos(a) * speed,
-                vy: Math.sin(a) * speed,
+                x: ball.x + nxTangent * tangentOffset,
+                y: ball.y + nyTangent * tangentOffset,
+                vx: Math.cos(a) * speed * speedVariation,
+                vy: Math.sin(a) * speed * speedVariation,
                 color: ball.color,
                 escaped: false,
                 escapeTime: 0,
               });
             }
           } else {
+            // At the population limit, keep the reflected ball instead of
+            // creating more balls or allowing the simulation to grow unbounded.
             next.push(ball);
           }
         }
