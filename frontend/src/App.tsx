@@ -12,6 +12,7 @@ import { MazePlayScreen } from './screens/MazePlay';
 import FocusPlayScreen from './screens/FocusPlay';
 import { PaintMixPlayScreen } from './screens/PaintMixPlayScreen';
 import { EscapeTheRingScreen } from './screens/EscapeTheRing';
+import { ScissorSplitScreen } from './screens/ScissorSplit';
 import { LeaderboardScreen } from './screens/Leaderboard';
 import { ProfileScreen } from './screens/Profile';
 import { HistoryScreen } from './screens/History';
@@ -430,7 +431,15 @@ export default function App() {
             onExit={() => setRoute({ name: 'games' })}
           />
         )}
-        {route.name === 'play' && route.gameId !== 'color_sequence' && route.gameId !== 'reflex_rush' && route.gameId !== 'perfect_second' && route.gameId !== 'maze_race' && route.gameId !== 'focus_rush' && route.gameId !== 'paint_mix' && route.gameId !== 'escape_the_ring' && (
+        {route.name === 'play' && route.gameId === 'scissor_split' && (
+          <ScissorSplitScreen
+            key={route.sessionId}
+            ctx={ctx}
+            sessionId={route.sessionId}
+            onExit={() => setRoute({ name: 'games' })}
+          />
+        )}
+        {route.name === 'play' && route.gameId !== 'color_sequence' && route.gameId !== 'reflex_rush' && route.gameId !== 'perfect_second' && route.gameId !== 'maze_race' && route.gameId !== 'focus_rush' && route.gameId !== 'paint_mix' && route.gameId !== 'escape_the_ring' && route.gameId !== 'scissor_split' && (
           <PlayScreen
             ctx={ctx}
             sessionId={route.sessionId}
