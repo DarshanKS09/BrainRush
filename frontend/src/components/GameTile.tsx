@@ -125,6 +125,14 @@ function EscapeTheRingIcon({ className }: IconProps) {
   );
 }
 
+
+function ScissorsIcon({ className }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M6 6h12M9 12l3 9M9 12l-3 9"/>
+    </svg>
+  );
+}
 const GAME_ICONS: Record<string, React.ComponentType<IconProps>> = {
   number_guessing: NumberGuessingIcon,
   color_sequence: ColorSequenceIcon,
@@ -133,6 +141,7 @@ const GAME_ICONS: Record<string, React.ComponentType<IconProps>> = {
   maze_race: MazeRaceIcon,
   memory_match: MemoryMatchIcon,
   reaction_test: ReactionTestIcon,
+  scissor_split: ScissorsIcon,
   math_challenge: MathChallengeIcon,
   word_puzzle: WordPuzzleIcon,
   focus_rush: FocusRushIcon,

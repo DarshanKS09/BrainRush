@@ -53,6 +53,7 @@ GAME_TYPE_MAZE_RACE = maze.GAME_TYPE
 GAME_TYPE_FOCUS_RUSH = "focus_rush"
 GAME_TYPE_PAINT_MIX = "paint_mix"
 GAME_TYPE_ESCAPE_THE_RING = "escape_the_ring"
+GAME_TYPE_SCISSOR_SPLIT = "scissor_split"
 
 # Sessions left `started` longer than this are dead (app closed, failed
 # submit, lobby exit without cancel): genuinely active games finish in
@@ -76,7 +77,7 @@ def _default_max_attempts(game_type: str) -> int:
     # respective configs, but we guard against a future slip-up.
     raise ValueError(f"unknown game_type {game_type!r}; cannot compute default max_attempts")
 
-PLAYABLE_GAME_TYPES = frozenset({GAME_TYPE_NUMBER_GUESSING, GAME_TYPE_COLOR_SEQUENCE, GAME_TYPE_REFLEX_RUSH, GAME_TYPE_PERFECT_SECOND, GAME_TYPE_MAZE_RACE, GAME_TYPE_FOCUS_RUSH, GAME_TYPE_PAINT_MIX, GAME_TYPE_ESCAPE_THE_RING})
+PLAYABLE_GAME_TYPES = frozenset({GAME_TYPE_NUMBER_GUESSING, GAME_TYPE_COLOR_SEQUENCE, GAME_TYPE_REFLEX_RUSH, GAME_TYPE_PERFECT_SECOND, GAME_TYPE_MAZE_RACE, GAME_TYPE_FOCUS_RUSH, GAME_TYPE_PAINT_MIX, GAME_TYPE_ESCAPE_THE_RING, GAME_TYPE_SCISSOR_SPLIT})
 
 DIFFICULTIES: dict[str, guessing.NumberGuessingConfig] = {
     "easy": guessing.NumberGuessingConfig(max_attempts=15),
@@ -190,6 +191,13 @@ CATALOG = [
             }
             for cfg in focus_game.FOCUS_DIFFICULTIES.values()
         ],
+    },
+    {
+        "id": "scissor_split",
+        "title": "Scissor Split",
+        "description": "Watch rotating scissors split balls as they pass through the blades.",
+        "playable": True,
+        "difficulties": [],
     },
     {"id": "memory_match",
         "title": "Memory Match",
