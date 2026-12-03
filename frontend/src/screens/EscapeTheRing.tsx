@@ -270,23 +270,26 @@ export function EscapeTheRingScreen({
         continue;
       }
 
-      // Solid wall: reflect the velocity at the exact impact normal.
-      const outwardSpeed = ball.vx * nx + ball.vy * ny;
-      ball.vx -= 2 * outwardSpeed * nx;
-      ball.vy -= 2 * outwardSpeed * ny;
+      // Strong rebound: send the ball directly back toward the opposite side
+      // of the ring. A normal specular reflection can preserve too much
+      // tangential velocity at shallow impacts, making the ball skim the wall.
+      const incomingSpeed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
+      const reboundSpeed = incomingSpeed * 1.08;
+      const inwardX = -nx;
+      const inwardY = -ny;
 
-      // Put the ball clearly inside the ring, not on the collision surface.
-      // This avoids immediate re-collision and the visual appearance of sticking.
-      const safeRadius = Math.max(0, B - 5);
+      // Move well inside the boundary so the ball is visibly detached from it.
+      const safeRadius = Math.max(0, B - 8);
       ball.x = nx * safeRadius;
       ball.y = ny * safeRadius;
 
+      // The main rebound direction is exactly opposite the wall's outward
+      // normal: straight across the ring toward the far side.
+      ball.vx = inwardX * reboundSpeed;
+      ball.vy = inwardY * reboundSpeed;
+
       if (s.soundEnabled) playSound('metallicTap');
 
-      // Preserve the game's split mechanic, but give both new balls a definite
-      // inward radial velocity so neither is born travelling along/out of the wall.
-      const speed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
-      const reflectedAngle = Math.atan2(ball.vy, ball.vx);
       const activeQueued = next.reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
       const ballIndex = balls.indexOf(ball);
       const activeRemaining = balls
@@ -294,43 +297,30 @@ export function EscapeTheRingScreen({
         .reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
 
       if (activeQueued + activeRemaining + 2 <= MAX_BALLS) {
+        // Keep the split effect, but use only a tiny fan around the direct
+        // inward path. Both children retain at least 98% inward radial speed.
         const tx = -ny;
         const ty = nx;
+        const splitAngle = 0.08;
         for (const side of [-1, 1]) {
-          const candidateAngle = reflectedAngle + side * SPLIT_SPREAD +
-            (Math.random() - 0.5) * 0.12;
-          let vx = Math.cos(candidateAngle) * speed;
-          let vy = Math.sin(candidateAngle) * speed;
+          const angle = side * splitAngle;
+          const radial = reboundSpeed * Math.cos(angle);
+          const tangent = reboundSpeed * Math.sin(angle);
+          const spawnRadius = Math.max(0, B - 12);
+          const tangentOffset = side * 2.5;
 
-          // Clamp any near-tangent/outward split direction to a strong inward
-          // component while retaining its tangential component.
-          let radial = vx * nx + vy * ny;
-          let tangent = vx * tx + vy * ty;
-          const minInward = speed * 0.28;
-          if (radial > -minInward) {
-            radial = -minInward;
-            const maxTangent = Math.sqrt(Math.max(0, speed * speed - radial * radial));
-            tangent = Math.max(-maxTangent, Math.min(maxTangent, tangent));
-          }
-          const magnitude = Math.hypot(radial, tangent) || 1;
-          const scale = speed / magnitude;
-          radial *= scale;
-          tangent *= scale;
-
-          const spawnRadius = Math.max(0, B - 9);
-          const tangentOffset = side * 2;
           next.push({
             x: nx * spawnRadius + tx * tangentOffset,
             y: ny * spawnRadius + ty * tangentOffset,
-            vx: nx * radial + tx * tangent,
-            vy: ny * radial + ty * tangent,
+            vx: inwardX * radial + tx * tangent,
+            vy: inwardY * radial + ty * tangent,
             color: ball.color,
             escaped: false,
             escapeTime: 0,
           });
         }
       } else {
-        // At the population cap, retain the reflected original ball.
+        // At the population cap, keep the original ball on the direct path.
         next.push(ball);
       }
     }
