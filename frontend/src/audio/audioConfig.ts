@@ -94,10 +94,10 @@ export const SOUNDS: Record<SoundName, SoundSpec> = {
     minGapMs: 120,
   },
   metallicTap: {
-    tones: [{ freq: 1480, dur: 0.03, type: 'square', gain: 0.3 }],
-    noises: [{ dur: 0.035, gain: 0.34, filter: 3400, q: 1.6 }],
-    level: 0.38,
-    minGapMs: 35,
+    tones: [{ freq: 1480, dur: 0.05, type: 'square', gain: 0.5 }],
+    noises: [{ dur: 0.05, gain: 0.5, filter: 3400, q: 1.6 }],
+    level: 0.7,
+    minGapMs: 10,
   },
   stop: {
     tones: [

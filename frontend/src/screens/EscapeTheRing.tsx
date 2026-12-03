@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WebAppContext } from '../telegram';
 import { haptic } from '../telegram';
-import { playSound, useAudioScope } from '../audio';
+import { playSound, useAudioScope, unlockAudio, setMuted } from '../audio';
 
 type Phase = 'idle' | 'running';
 
@@ -462,6 +462,7 @@ export function EscapeTheRingScreen({
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    unlockAudio();
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -581,7 +582,11 @@ export function EscapeTheRingScreen({
             <label className="text-xs text-slate-400">Sound</label>
             <button
               type="button"
-              onClick={() => handleSettingChange('soundEnabled', !settings.soundEnabled)}
+              onClick={() => {
+                const next = !settings.soundEnabled;
+                handleSettingChange('soundEnabled', next);
+                setMuted(!next);
+              }}
               className="rounded-xl bg-navy px-3 py-1.5 text-xs font-bold text-white active:scale-95">
               {settings.soundEnabled ? '🔊 On' : '🔇 Muted'}
             </button>
