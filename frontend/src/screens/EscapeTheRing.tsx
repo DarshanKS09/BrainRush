@@ -270,33 +270,37 @@ export function EscapeTheRingScreen({
       }
 
       // Strong rebound: send the ball directly back toward the opposite side
-      // of the ring. A normal specular reflection can preserve too much
-      // tangential velocity at shallow impacts, making the ball skim the wall.
-      const incomingSpeed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
-      const reboundSpeed = incomingSpeed * 1.08;
-      const inwardX = -nx;
-      const inwardY = -ny;
+      // Calculate the specular reflected velocity: v = v - 2 * dot(v, n) * n
+      const dotVA = ball.vx * nx + ball.vy * ny;
+      const reflectedVx = ball.vx - 2 * dotVA * nx;
+      const reflectedVy = ball.vy - 2 * dotVA * ny;
 
-      // Move well inside the boundary so the ball is visibly detached from it.
+      // Rotate the reflected velocity by 5 degrees in the direction of
+      // the ring's rotation. Clockwise rotation -> clockwise adjustment,
+      // counter-clockwise -> counter-clockwise adjustment.
+      // 5 degrees in radians.
+      const nudgeRadians = 5 * Math.PI / 180;
+      // Clockwise ring rotation -> clockwise adjustment (negative angle)
+      // Counter-clockwise -> counter-clockwise (positive angle)
+      const sign = s.ringRotationDirection; // 1 = clockwise, -1 = counter-clockwise
+      const rotateAngle = -sign * nudgeRadians;
+      const cosNudge = Math.cos(rotateAngle);
+      const sinNudge = Math.sin(rotateAngle);
+      // Rotate the reflected velocity vector (reflection + rotation preserve speed)
+      ball.vx = reflectedVx * cosNudge - reflectedVy * sinNudge;
+      ball.vy = reflectedVx * sinNudge + reflectedVy * cosNudge;
+
+      // Keep the ball strongly inward - move well inside the boundary
+      // so the ball is visibly detached from it.
       const safeRadius = Math.max(0, B - 8);
       ball.x = nx * safeRadius;
       ball.y = ny * safeRadius;
 
-      // The main rebound direction is exactly opposite the wall's outward
-      // normal: straight across the ring toward the far side.
-      // Apply a 5% directional nudge per wall hit, influenced by the ring
-      // rotation direction. Clockwise nudge for clockwise rotation,
-      // counter-clockwise nudge for counter-clockwise rotation.
-      // This preserves speed but slightly shifts the trajectory each hit.
-      const rotationDirection = s.ringRotationDirection;
-      const nudgeAngle = rotationDirection * 0.05; // 5% directional change
-      const cosNudge = Math.cos(nudgeAngle);
-      const sinNudge = Math.sin(nudgeAngle);
-      // Rotate the inward velocity vector by the nudge angle
-      const nudgeX = inwardX * cosNudge - inwardY * sinNudge;
-      const nudgeY = inwardX * sinNudge + inwardY * cosNudge;
-      ball.vx = nudgeX * reboundSpeed;
-      ball.vy = nudgeY * reboundSpeed;
+      // Preserve variables used by split ball code below
+      const inwardX = -nx;
+      const inwardY = -ny;
+      const incomingSpeed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
+      const reboundSpeed = incomingSpeed; // speed preserved by reflection+rotation
 
       if (s.soundEnabled) playSound('metallicTap');
 
