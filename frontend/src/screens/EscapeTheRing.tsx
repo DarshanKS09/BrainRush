@@ -35,7 +35,7 @@ const DEFAULT_SETTINGS: Settings = {
 
 const COLOR_PRESETS = ['#22d3ee', '#8b5cf6', '#e879f9', '#fbbf24', '#34d399', '#f87171', '#ffffff', '#f472b6'];
 const BALL_RADIUS = 6;
-const MAX_BALLS = 150;
+const MAX_BALLS = 500;
 const ESCAPE_EFFECT_MS = 600;
 
 function normAngle(a: number): number {
