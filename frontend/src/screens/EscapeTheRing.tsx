@@ -277,8 +277,19 @@ export function EscapeTheRingScreen({
             ball.vx = ball.vx - 2 * dot * nx;
             ball.vy = ball.vy - 2 * dot * ny;
           }
+          // Ensure inward radial component after bounce.
+          // After reflection, radial component should be -dot (inward).
+          // Correct if somehow still outward due to floating point.
+          const radialCheck = ball.vx * nx + ball.vy * ny;
+          if (radialCheck > 0) {
+            // Still moving outward; force inward radial component.
+            ball.vx = -ball.vx;
+            ball.vy = -ball.vy;
+          }
           // Small epsilon to push ball inside the collision boundary.
-          const eps = 1.0;
+          // Use penetration depth to ensure ball is firmly inside.
+          const penetration = Math.max(0, Math.hypot(ball.x, ball.y) - B);
+          const eps = Math.max(1.0, penetration * 2 + 2);
           ball.x = nx * (B - eps);
           ball.y = ny * (B - eps);
 
@@ -302,7 +313,14 @@ export function EscapeTheRingScreen({
             for (const side of [-1, 1]) {
               const angleJitter = (Math.random() - 0.5) * 0.22;
               const speedVariation = 0.94 + Math.random() * 0.12;
-              const a = baseAngle + side * SPLIT_SPREAD + angleJitter;
+              // Base split angle with spread; ensure inward radial component.
+              let a = baseAngle + side * SPLIT_SPREAD + angleJitter;
+              // Adjust split angle to ensure inward radial component.
+              const splitRadial = -Math.cos(a);
+              if (splitRadial > 0) {
+                // Split ball would move outward; reflect to inward.
+                a = Math.PI + a; // flip direction
+              }
               const tangentOffset = side * 2.5;
               next.push({
                 x: ball.x + nxTangent * tangentOffset,
