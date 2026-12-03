@@ -37,7 +37,6 @@ const COLOR_PRESETS = ['#22d3ee', '#8b5cf6', '#e879f9', '#fbbf24', '#34d399', '#
 const BALL_RADIUS = 6;
 const MAX_BALLS = 150;
 const ESCAPE_EFFECT_MS = 600;
-const SPLIT_SPREAD = 0.68; // radians: wide fan so split balls don't travel as a tight pack
 
 function normAngle(a: number): number {
   let r = a % (Math.PI * 2);
