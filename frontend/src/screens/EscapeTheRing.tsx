@@ -144,55 +144,125 @@ export function EscapeTheRingScreen({
     const balls = ballsRef.current;
     const container = containerRef.current;
     if (!container) return;
-    // Use the simulation viewport, not the canvas backing-store dimensions.
-    // The container has a real minimum height, so this remains measurable
-    // even when its parent is a flex layout.
+
     const viewport = container.getBoundingClientRect();
     const cw = viewport.width;
     const ch = viewport.height;
     if (cw <= 0 || ch <= 0) return;
+
     const ringRadius = Math.min(cw, ch) * 0.38;
+    const B = ringRadius - BALL_RADIUS;
     const gapSize = s.gapSize;
     const simSpeed = 1;
 
-    // Save the ring angle before increment, then update after processing.
     const ringAngleStart = ringAngleRef.current;
-    ringAngleRef.current += s.ringRotationSpeed * s.ringRotationDirection * dt * simSpeed;
-
-    const B = ringRadius - BALL_RADIUS; // collision boundary for ball centre
+    const rotationPerSecond = s.ringRotationSpeed * s.ringRotationDirection;
+    ringAngleRef.current += rotationPerSecond * dt * simSpeed;
 
     const next: Ball[] = [];
     let anyEscaped = false;
+    const now = performance.now();
 
     for (const ball of balls) {
       if (ball.escaped) {
         ball.x += ball.vx * dt * simSpeed;
         ball.y += ball.vy * dt * simSpeed;
-        if (performance.now() - ball.escapeTime < ESCAPE_EFFECT_MS) {
-          next.push(ball);
-        }
-        // else: gone permanently
+        if (now - ball.escapeTime < ESCAPE_EFFECT_MS) next.push(ball);
         continue;
+      }
+
+      // Recover any ball that was left at/outside the collision radius by a
+      // previous frame. Never allow an outward-moving ball to remain outside.
+      let dist = Math.hypot(ball.x, ball.y);
+      if (dist >= B) {
+        const nx = dist > 1e-9 ? ball.x / dist : 1;
+        const ny = dist > 1e-9 ? ball.y / dist : 0;
+        const radialVelocity = ball.vx * nx + ball.vy * ny;
+        const angle = Math.atan2(ball.y, ball.x);
+        const ringAngleNow = normAngle(ringAngleStart);
+        const currentlyInGap = angularDist(angle, ringAngleNow) < gapSize / 2;
+
+        if (currentlyInGap && radialVelocity > 0) {
+          // A ball already crossing the opening is allowed to leave.
+          ball.x += ball.vx * dt * simSpeed;
+          ball.y += ball.vy * dt * simSpeed;
+          if (Math.hypot(ball.x, ball.y) > ringRadius + BALL_RADIUS) {
+            ball.escaped = true;
+            ball.escapeTime = now;
+            escapedCountRef.current++;
+            anyEscaped = true;
+          }
+          next.push(ball);
+          continue;
+        }
+
+        if (radialVelocity > 0) {
+          // Reflect immediately if numerical drift put the ball outside.
+          ball.vx -= 2 * radialVelocity * nx;
+          ball.vy -= 2 * radialVelocity * ny;
+        }
+        ball.x = nx * (B - 2.5);
+        ball.y = ny * (B - 2.5);
       }
 
       const prevX = ball.x;
       const prevY = ball.y;
-      const newX = prevX + ball.vx * dt * simSpeed;
-      const newY = prevY + ball.vy * dt * simSpeed;
+      const dx = ball.vx * dt * simSpeed;
+      const dy = ball.vy * dt * simSpeed;
+      const endX = prevX + dx;
+      const endY = prevY + dy;
 
-      const prevDist = Math.hypot(prevX, prevY);
+      // Swept collision against the circle. Since the ball starts inside,
+      // the positive quadratic root is the first outward contact.
+      const a = dx * dx + dy * dy;
+      const b = 2 * (prevX * dx + prevY * dy);
+      const c = prevX * prevX + prevY * prevY - B * B;
+      const discriminant = b * b - 4 * a * c;
 
-      // If ball is strictly outside the collision boundary, skip wall collision.
-      // Balls that passed through the gap or were repositioned inside will have prevDist < B.
-      if (prevDist > B) {
-        // No wall collision; just move ball.
-        ball.x = newX;
-        ball.y = newY;
-        // Check if fully escaped
-        const newDist = Math.hypot(ball.x, ball.y);
-        if (newDist > ringRadius + BALL_RADIUS) {
+      let impactT = -1;
+      if (a > 1e-12 && discriminant >= 0) {
+        const sqrtD = Math.sqrt(discriminant);
+        const t1 = (-b - sqrtD) / (2 * a);
+        const t2 = (-b + sqrtD) / (2 * a);
+        for (const t of [t1, t2]) {
+          if (t < 0 || t > 1) continue;
+          const px = prevX + dx * t;
+          const py = prevY + dy * t;
+          const pd = Math.hypot(px, py) || 1;
+          const nx = px / pd;
+          const ny = py / pd;
+          if (ball.vx * nx + ball.vy * ny > 1e-7) {
+            impactT = t;
+            break;
+          }
+        }
+      }
+
+      if (impactT < 0) {
+        ball.x = endX;
+        ball.y = endY;
+        next.push(ball);
+        continue;
+      }
+
+      const impactX = prevX + dx * impactT;
+      const impactY = prevY + dy * impactT;
+      const impactDist = Math.hypot(impactX, impactY) || 1;
+      const nx = impactX / impactDist;
+      const ny = impactY / impactDist;
+      const impactAngle = Math.atan2(impactY, impactX);
+      const impactRingAngle = normAngle(
+        ringAngleStart + rotationPerSecond * impactT * dt * simSpeed
+      );
+      const inGap = angularDist(impactAngle, impactRingAngle) < gapSize / 2;
+
+      if (inGap) {
+        // The opening is the only place where outward travel is permitted.
+        ball.x = endX;
+        ball.y = endY;
+        if (Math.hypot(ball.x, ball.y) > ringRadius + BALL_RADIUS) {
           ball.escaped = true;
-          ball.escapeTime = performance.now();
+          ball.escapeTime = now;
           escapedCountRef.current++;
           anyEscaped = true;
         }
@@ -200,147 +270,67 @@ export function EscapeTheRingScreen({
         continue;
       }
 
-      // prevDist <= B: ball inside or at the collision boundary.
-      // Perform swept-circle collision detection against the boundary radius B.
-      const dx = newX - prevX;
-      const dy = newY - prevY;
-      const a = dx * dx + dy * dy;
+      // Solid wall: reflect the velocity at the exact impact normal.
+      const outwardSpeed = ball.vx * nx + ball.vy * ny;
+      ball.vx -= 2 * outwardSpeed * nx;
+      ball.vy -= 2 * outwardSpeed * ny;
 
-      let hit = false;
-      let impactX = 0;
-      let impactY = 0;
-      let impactT = -1;
+      // Put the ball clearly inside the ring, not on the collision surface.
+      // This avoids immediate re-collision and the visual appearance of sticking.
+      const safeRadius = Math.max(0, B - 5);
+      ball.x = nx * safeRadius;
+      ball.y = ny * safeRadius;
 
-      if (a > 1e-12) {
-        const b = 2 * (prevX * dx + prevY * dy);
-        const c = prevX * prevX + prevY * prevY - B * B;
-        const disc = b * b - 4 * a * c;
+      if (s.soundEnabled) playSound('metallicTap');
 
-        if (disc >= 0) {
-          const sqrtDisc = Math.sqrt(disc);
-          const t1 = (-b - sqrtDisc) / (2 * a);
-          const t2 = (-b + sqrtDisc) / (2 * a);
+      // Preserve the game's split mechanic, but give both new balls a definite
+      // inward radial velocity so neither is born travelling along/out of the wall.
+      const speed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
+      const reflectedAngle = Math.atan2(ball.vy, ball.vx);
+      const activeQueued = next.reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
+      const ballIndex = balls.indexOf(ball);
+      const activeRemaining = balls
+        .slice(ballIndex + 1)
+        .reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
 
-          // Find the smallest t in [0,1] where the ball is moving outward.
-          for (const t of [t1, t2]) {
-            if (t >= 0 && t <= 1) {
-              const px = prevX + t * dx;
-              const py = prevY + t * dy;
-              const pd = Math.hypot(px, py) || 1;
-              const nx = px / pd; // outward radial normal
-              const ny = py / pd;
-              const dot = ball.vx * nx + ball.vy * ny;
-              if (dot > 0) {
-                // Collision detected at this impact point.
-                impactT = t;
-                impactX = px;
-                impactY = py;
-                hit = true;
-                break;
-              }
-            }
+      if (activeQueued + activeRemaining + 2 <= MAX_BALLS) {
+        const tx = -ny;
+        const ty = nx;
+        for (const side of [-1, 1]) {
+          const candidateAngle = reflectedAngle + side * SPLIT_SPREAD +
+            (Math.random() - 0.5) * 0.12;
+          let vx = Math.cos(candidateAngle) * speed;
+          let vy = Math.sin(candidateAngle) * speed;
+
+          // Clamp any near-tangent/outward split direction to a strong inward
+          // component while retaining its tangential component.
+          let radial = vx * nx + vy * ny;
+          let tangent = vx * tx + vy * ty;
+          const minInward = speed * 0.28;
+          if (radial > -minInward) {
+            radial = -minInward;
+            const maxTangent = Math.sqrt(Math.max(0, speed * speed - radial * radial));
+            tangent = Math.max(-maxTangent, Math.min(maxTangent, tangent));
           }
-        }
-      }
+          const magnitude = Math.hypot(radial, tangent) || 1;
+          const scale = speed / magnitude;
+          radial *= scale;
+          tangent *= scale;
 
-      if (hit) {
-        // Compute impact angle and gap at impact time.
-        const impactAngle = Math.atan2(impactY, impactX);
-        // Ring angle at impact time: start + rotation * t * dt
-        const rotInc = s.ringRotationSpeed * s.ringRotationDirection * impactT * dt * simSpeed;
-        const impactRingAngle = normAngle(ringAngleStart + rotInc);
-        const inGap = angularDist(impactAngle, impactRingAngle) < gapSize / 2;
-
-        if (inGap) {
-          // Let the ball pass through the gap.
-          ball.x = newX;
-          ball.y = newY;
-          const newDist = Math.hypot(ball.x, ball.y);
-          // Check if fully escaped.
-          if (newDist > ringRadius + BALL_RADIUS) {
-            ball.escaped = true;
-            ball.escapeTime = performance.now();
-            escapedCountRef.current++;
-            anyEscaped = true;
-          }
-          next.push(ball);
-        } else {
-          // Solid wall: bounce.
-          // Normal at impact point (unit outward).
-          const impactDist = Math.hypot(impactX, impactY) || 1;
-          const nx = impactX / impactDist;
-          const ny = impactY / impactDist;
-
-          // Reflect velocity using exact vector reflection formula.
-          const dot = ball.vx * nx + ball.vy * ny;
-          if (dot > 0) {
-            ball.vx = ball.vx - 2 * dot * nx;
-            ball.vy = ball.vy - 2 * dot * ny;
-          }
-          // Ensure inward radial component after bounce.
-          // After reflection, radial component should be -dot (inward).
-          // Correct if somehow still outward due to floating point.
-          const radialCheck = ball.vx * nx + ball.vy * ny;
-          if (radialCheck > 0) {
-            // Still moving outward; force inward radial component.
-            ball.vx = -ball.vx;
-            ball.vy = -ball.vy;
-          }
-          // Small epsilon to push ball inside the collision boundary.
-          // Use penetration depth to ensure ball is firmly inside.
-          const penetration = Math.max(0, Math.hypot(ball.x, ball.y) - B);
-          const eps = Math.max(1.0, penetration * 2 + 2);
-          ball.x = nx * (B - eps);
-          ball.y = ny * (B - eps);
-
-          // Metallic tap on solid boundary collision.
-          if (s.soundEnabled) playSound('metallicTap');
-
-          // Split into 2 if under cap.
-          const speed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
-          const baseAngle = Math.atan2(ball.vy, ball.vx);
-
-          // Count active balls: already queued in next + remaining in current balls after this one.
-          const activeQueued = next.reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
-          const ballIndex = balls.indexOf(ball);
-          const activeRemaining = balls
-            .slice(ballIndex + 1)
-            .reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
-
-          if (activeQueued + activeRemaining + 2 <= MAX_BALLS) {
-            const nxTangent = -ny;
-            const nyTangent = nx;
-            for (const side of [-1, 1]) {
-              const angleJitter = (Math.random() - 0.5) * 0.22;
-              const speedVariation = 0.94 + Math.random() * 0.12;
-              // Base split angle with spread; ensure inward radial component.
-              let a = baseAngle + side * SPLIT_SPREAD + angleJitter;
-              // Adjust split angle to ensure inward radial component.
-              const splitRadial = -Math.cos(a);
-              if (splitRadial > 0) {
-                // Split ball would move outward; reflect to inward.
-                a = Math.PI + a; // flip direction
-              }
-              const tangentOffset = side * 2.5;
-              next.push({
-                x: ball.x + nxTangent * tangentOffset,
-                y: ball.y + nyTangent * tangentOffset,
-                vx: Math.cos(a) * speed * speedVariation,
-                vy: Math.sin(a) * speed * speedVariation,
-                color: ball.color,
-                escaped: false,
-                escapeTime: 0,
-              });
-            }
-          } else {
-            // At the population limit, keep the reflected ball instead of creating more balls.
-            next.push(ball);
-          }
+          const spawnRadius = Math.max(0, B - 9);
+          const tangentOffset = side * 2;
+          next.push({
+            x: nx * spawnRadius + tx * tangentOffset,
+            y: ny * spawnRadius + ty * tangentOffset,
+            vx: nx * radial + tx * tangent,
+            vy: ny * radial + ty * tangent,
+            color: ball.color,
+            escaped: false,
+            escapeTime: 0,
+          });
         }
       } else {
-        // No collision this frame; just move ball.
-        ball.x = newX;
-        ball.y = newY;
+        // At the population cap, retain the reflected original ball.
         next.push(ball);
       }
     }
