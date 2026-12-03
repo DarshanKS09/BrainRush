@@ -269,38 +269,33 @@ export function EscapeTheRingScreen({
         continue;
       }
 
-      // Strong rebound: send the ball directly back toward the opposite side
-      // Calculate the specular reflected velocity: v = v - 2 * dot(v, n) * n
-      const dotVA = ball.vx * nx + ball.vy * ny;
-      const reflectedVx = ball.vx - 2 * dotVA * nx;
-      const reflectedVy = ball.vy - 2 * dotVA * ny;
-
-      // Rotate the reflected velocity by 5 degrees in the direction of
-      // the ring's rotation. Clockwise rotation -> clockwise adjustment,
-      // counter-clockwise -> counter-clockwise adjustment.
-      // 5 degrees in radians.
-      const nudgeRadians = 5 * Math.PI / 180;
-      // Clockwise ring rotation -> clockwise adjustment (negative angle)
-      // Counter-clockwise -> counter-clockwise (positive angle)
-      const sign = s.ringRotationDirection; // 1 = clockwise, -1 = counter-clockwise
-      const rotateAngle = -sign * nudgeRadians;
-      const cosNudge = Math.cos(rotateAngle);
-      const sinNudge = Math.sin(rotateAngle);
-      // Rotate the reflected velocity vector (reflection + rotation preserve speed)
-      ball.vx = reflectedVx * cosNudge - reflectedVy * sinNudge;
-      ball.vy = reflectedVx * sinNudge + reflectedVy * cosNudge;
-
-      // Keep the ball strongly inward - move well inside the boundary
-      // so the ball is visibly detached from it.
-      const safeRadius = Math.max(0, B - 8);
-      ball.x = nx * safeRadius;
-      ball.y = ny * safeRadius;
-
-      // Preserve variables used by split ball code below
+      // Compute incoming speed before modifying velocity
+      const incomingSpeed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
+      // Inward normal (points toward center from collision point)
       const inwardX = -nx;
       const inwardY = -ny;
-      const incomingSpeed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
-      const reboundSpeed = incomingSpeed; // speed preserved by reflection+rotation
+      // Tangential direction (perpendicular to normal)
+      const tx = -ny;
+      const ty = nx;
+
+      // Randomized rebound: redirect ball away from wall with strong inward component
+      // Generate a random angle that always has a strong inward radial component
+      // This ensures balls move away from the wall, not along it or back into it
+      const randomAngle = (Math.random() * 2 - 1) * (Math.PI / 4); // -45° to +45° from inward direction
+      // Speed variation: 80-120% of incoming speed for natural feel
+      const reboundSpeed = incomingSpeed * (0.8 + Math.random() * 0.4);
+      // Random tangential component: sin(angle) gives variation left/right
+      const tangentialFactor = Math.sin(randomAngle);
+      // Radial component: cos(angle) is always positive and strong (>= 0.707 for 45°)
+      const radialFactor = Math.cos(randomAngle);
+      ball.vx = inwardX * reboundSpeed * radialFactor + tx * reboundSpeed * tangentialFactor;
+      ball.vy = inwardY * reboundSpeed * radialFactor + ty * reboundSpeed * tangentialFactor;
+
+      // Strong positional correction inward to prevent repeated collisions at same point
+      // Move well inside the boundary so the ball is visibly detached from the wall
+      const safeRadius = Math.max(0, B - 12);
+      ball.x = nx * safeRadius;
+      ball.y = ny * safeRadius;
 
       if (s.soundEnabled) playSound('metallicTap');
 
@@ -317,7 +312,7 @@ export function EscapeTheRingScreen({
         const ty = nx;
         const splitAngle = 0.08;
         for (const side of [-1, 1]) {
-          const angle = side * splitAngle;
+          const angle = randomAngle + side * splitAngle;
           const radial = reboundSpeed * Math.cos(angle);
           const tangent = reboundSpeed * Math.sin(angle);
           const spawnRadius = Math.max(0, B - 12);
