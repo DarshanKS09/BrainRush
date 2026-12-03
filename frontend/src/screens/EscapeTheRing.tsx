@@ -284,8 +284,19 @@ export function EscapeTheRingScreen({
 
       // The main rebound direction is exactly opposite the wall's outward
       // normal: straight across the ring toward the far side.
-      ball.vx = inwardX * reboundSpeed;
-      ball.vy = inwardY * reboundSpeed;
+      // Apply a 5% directional nudge per wall hit, influenced by the ring
+      // rotation direction. Clockwise nudge for clockwise rotation,
+      // counter-clockwise nudge for counter-clockwise rotation.
+      // This preserves speed but slightly shifts the trajectory each hit.
+      const rotationDirection = s.ringRotationDirection;
+      const nudgeAngle = rotationDirection * 0.05; // 5% directional change
+      const cosNudge = Math.cos(nudgeAngle);
+      const sinNudge = Math.sin(nudgeAngle);
+      // Rotate the inward velocity vector by the nudge angle
+      const nudgeX = inwardX * cosNudge - inwardY * sinNudge;
+      const nudgeY = inwardX * sinNudge + inwardY * cosNudge;
+      ball.vx = nudgeX * reboundSpeed;
+      ball.vy = nudgeY * reboundSpeed;
 
       if (s.soundEnabled) playSound('metallicTap');
 
