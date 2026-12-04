@@ -12,6 +12,7 @@ type Ball = {
   vy: number;
   color: string;
   cutCooldown: number;
+  trapTime: number;
 };
 
 type ScissorSplitSettings = {
@@ -48,7 +49,7 @@ const CUT_COOLDOWN_SECONDS = 0.28;
 // ---------- Utility functions ----------
 
 function makeIdleBall(color: string): Ball {
-  return { x: 0, y: 0, vx: 0, vy: 0, color, cutCooldown: 0 };
+  return { x: 0, y: 0, vx: 0, vy: 0, color, cutCooldown: 0, trapTime: 0 };
 }
 
 // ---------- Counter-rotating scissor geometry ----------
@@ -175,6 +176,7 @@ export function ScissorSplitScreen({
         vy: Math.sin(dir) * speed,
         color: s.ballColor,
         cutCooldown: 0,
+        trapTime: 0,
       },
     ];
     ringAngleRef.current = 0;
@@ -233,11 +235,14 @@ export function ScissorSplitScreen({
 
       let bladeCollision: { x: number; y: number; t: number; blade: BladeSegment; hitX: number; hitY: number; distance: number } | null = null;
       let cutAt: { x: number; y: number; bladeA: BladeSegment; bladeB: BladeSegment; t: number } | null = null;
+      let trapAt: { x: number; y: number; t: number } | null = null;
+      let trappedThisFrame = false;
 
       // Sweep the moving ball against both independently moving blade capsules.
       // A single blade contact is a solid collision and rebounds the ball.
       // A split is allowed only when BOTH blades of the same pair contact the
-      // same ball at the same instant while the scissor gap is closing.
+      // same ball for a short sustained contact, so a genuinely trapped ball
+      // pauses briefly before splitting instead of being dragged by the blades.
       for (let sample = 1; sample <= samples && !cutAt; sample++) {
         const t = sample / samples;
         const px = prevX + dx * t;
@@ -256,10 +261,16 @@ export function ScissorSplitScreen({
           const touchesB = hitB.distance <= contactLimit;
 
           if (touchesA && touchesB && ball.cutCooldown <= 0 && Math.hypot(px, py) >= hubClearance) {
-            // Contact with both blades of the same pair is the split condition.
-            // Do not require a particular rotation direction or closing phase.
-            cutAt = { x: px, y: py, bladeA, bladeB, t };
-            break;
+            // Both blades are holding the ball: accumulate a short trap interval.
+            // This avoids splitting on a fleeting graze, while preventing the
+            // moving blades from carrying the ball around.
+            trappedThisFrame = true;
+            trapAt = { x: px, y: py, t };
+            ball.trapTime += simDt / samples;
+            if (ball.trapTime >= 0.04) {
+              cutAt = { x: px, y: py, bladeA, bladeB, t };
+              break;
+            }
           }
 
           // Either blade is a solid obstacle, even when the other blade is
@@ -282,6 +293,8 @@ export function ScissorSplitScreen({
           }
         }
       }
+
+      if (!trappedThisFrame) ball.trapTime = 0;
 
       if (cutAt && next.length < MAX_BALLS - 1) {
         const baseAngle = (cutAt.bladeA.angle + cutAt.bladeB.angle) / 2 + Math.PI / 2;
@@ -308,10 +321,22 @@ export function ScissorSplitScreen({
             vy: Math.sin(a) * speed,
             color: ball.color,
             cutCooldown: CUT_COOLDOWN_SECONDS,
+            trapTime: 0,
           });
         }
         if (s.soundEnabled) playSound('metallicTap');
         haptic('light');
+        continue;
+      }
+
+      if (trapAt && trappedThisFrame) {
+        // Hold the ball at the pinch point for a few frames; it will split
+        // once sustained contact reaches the trap threshold above.
+        ball.x = trapAt.x;
+        ball.y = trapAt.y;
+        ball.vx = 0;
+        ball.vy = 0;
+        next.push(ball);
         continue;
       }
 
@@ -334,8 +359,9 @@ export function ScissorSplitScreen({
         nx /= normalLength;
         ny /= normalLength;
 
-        // Treat the blade as a moving solid capsule. Reflect relative velocity
-        // using the blade's local tangential velocity at the contact point.
+        // Treat the blade as a solid obstacle. Reflect the ball in the blade's
+        // reference frame, but do NOT add the blade's velocity back afterward:
+        // that tangential transfer is what made balls ride along the blade.
         const bladeVx = -blade.omega * hitY;
         const bladeVy = blade.omega * hitX;
         let relativeVx = ball.vx - bladeVx;
@@ -344,20 +370,24 @@ export function ScissorSplitScreen({
         if (normalVelocity < 0) {
           relativeVx -= 2 * normalVelocity * nx;
           relativeVy -= 2 * normalVelocity * ny;
-          ball.vx = relativeVx + bladeVx;
-          ball.vy = relativeVy + bladeVy;
         }
+        ball.vx = relativeVx;
+        ball.vy = relativeVy;
 
-        // Moving blades can transfer their own tangential velocity to the ball.
-        // Keep the rebound direction, but clamp its magnitude to the configured
-        // normal ball speed so blade contact never creates a sudden speed burst.
+        // Rebound at the configured ball speed, independent of blade motion.
+        // Ensure the result points away from the contacted blade surface.
+        let reboundNormal = ball.vx * nx + ball.vy * ny;
+        if (reboundNormal < 0) {
+          ball.vx -= 2 * reboundNormal * nx;
+          ball.vy -= 2 * reboundNormal * ny;
+        }
         const reboundSpeed = Math.hypot(ball.vx, ball.vy);
         if (reboundSpeed > 1e-8) {
           ball.vx = (ball.vx / reboundSpeed) * s.ballSpeed;
           ball.vy = (ball.vy / reboundSpeed) * s.ballSpeed;
         } else {
-          ball.vx = -nx * s.ballSpeed;
-          ball.vy = -ny * s.ballSpeed;
+          ball.vx = nx * s.ballSpeed;
+          ball.vy = ny * s.ballSpeed;
         }
 
         // Separate the ball from the blade surface so it cannot remain embedded.
