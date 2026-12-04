@@ -23,6 +23,8 @@ type ScissorSplitSettings = {
   bladeCount: number; // number of scissor units
   bladeLength: number; // length of each blade
   bladeThickness: number; // thickness/width of blades
+  bladeSpeed: number; // angular speed of counter-rotating blades (rad/s)
+  ballRadius: number; // radius of each ball in pixels
 };
 
 const DEFAULT_SETTINGS: ScissorSplitSettings = {
@@ -34,11 +36,12 @@ const DEFAULT_SETTINGS: ScissorSplitSettings = {
   bladeCount: 1,
   bladeLength: 150,
   bladeThickness: 15,
+  bladeSpeed: 2.2,
+  ballRadius: 6,
 };
 
 // Color presets for balls
 const COLOR_PRESETS = ['#22d3ee', '#8b5cf6', '#e879f9', '#fbbf24', '#34d399', '#f87171', '#ffffff', '#f472b6'];
-const BALL_RADIUS = 6;
 const MAX_BALLS = 5000;
 const CUT_COOLDOWN_SECONDS = 0.28;
 
@@ -197,7 +200,8 @@ export function ScissorSplitScreen({
     if (cw <= 0 || ch <= 0) return;
 
     const ringRadius = Math.min(cw, ch) * 0.38;
-    const boundary = ringRadius - BALL_RADIUS;
+    const ballRadius = Math.max(3, Math.min(18, s.ballRadius));
+    const boundary = ringRadius - ballRadius;
     const simDt = Math.min(dt, 0.05);
     const ringOmega = s.ringRotationSpeed * s.ringRotationDirection;
     ringAngleRef.current += ringOmega * simDt;
@@ -205,7 +209,7 @@ export function ScissorSplitScreen({
     // Counter-rotating scissors are independent of the ring. The angular
     // separation changes continuously because the two blades move oppositely.
     const scissorStart = scissorAngleRef.current;
-    const scissorOmega = 2.2;
+    const scissorOmega = s.bladeSpeed;
     scissorAngleRef.current += scissorOmega * simDt;
     const bladeLength = Math.min(s.bladeLength, ringRadius * 0.88);
     const bladeHalfWidth = Math.max(3, s.bladeThickness * 0.5);
@@ -226,7 +230,7 @@ export function ScissorSplitScreen({
       // through the frame, so fast balls cannot tunnel through a blade.
       let cutAt: { x: number; y: number; bladeAngle: number } | null = null;
       const travel = Math.hypot(dx, dy);
-      const samples = Math.max(3, Math.min(12, Math.ceil(travel / Math.max(3, BALL_RADIUS))));
+      const samples = Math.max(3, Math.min(12, Math.ceil(travel / Math.max(3, ballRadius))));
       for (let sample = 1; sample <= samples && !cutAt && ball.cutCooldown <= 0; sample++) {
         const t = sample / samples;
         const px = prevX + dx * t;
@@ -235,7 +239,7 @@ export function ScissorSplitScreen({
         const blades = getBladeSegments(frameAngle, s.bladeCount, bladeLength);
         for (const blade of blades) {
           const hit = distanceToSegment(px, py, blade.ax, blade.ay, blade.bx, blade.by);
-          if (hit.distance <= BALL_RADIUS + bladeHalfWidth) {
+          if (hit.distance <= ballRadius + bladeHalfWidth) {
             // Ignore the tiny pivot hub; it is a joint, not a cutting edge.
             if (Math.hypot(hit.x, hit.y) < Math.max(10, s.bladeThickness * 0.9)) continue;
             cutAt = { x: px, y: py, bladeAngle: blade.angle };
@@ -251,7 +255,7 @@ export function ScissorSplitScreen({
         const bladeNormalAngle = cutAt.bladeAngle + Math.PI / 2;
         const baseAngle = bladeNormalAngle + (Math.random() - 0.5) * 0.7;
         const speed = incomingSpeed * (0.9 + Math.random() * 0.2);
-        const spawnOffset = BALL_RADIUS + bladeHalfWidth + 2;
+        const spawnOffset = ballRadius + bladeHalfWidth + 2;
         for (const side of [-1, 1]) {
           const a = baseAngle + side * (0.16 + Math.random() * 0.12);
           const vx = Math.cos(a) * speed;
@@ -336,6 +340,7 @@ export function ScissorSplitScreen({
     const cy = h / 2;
     const ringRadius = Math.min(w, h) * 0.38;
     const s = settingsRef.current;
+    const ballRadius = Math.max(3, Math.min(18, s.ballRadius));
     c.fillStyle = '#0a0e1a';
     c.fillRect(0, 0, w, h);
     const glow = c.createRadialGradient(cx, cy, 0, cx, cy, ringRadius * 1.5);
@@ -373,7 +378,7 @@ export function ScissorSplitScreen({
       c.fillStyle = ball.color;
       c.shadowColor = ball.color;
       c.shadowBlur = 7;
-      c.beginPath(); c.arc(cx + ball.x, cy + ball.y, BALL_RADIUS, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(cx + ball.x, cy + ball.y, ballRadius, 0, Math.PI * 2); c.fill();
       c.shadowBlur = 0;
     }
 
@@ -537,6 +542,27 @@ export function ScissorSplitScreen({
             </div>
             <input type="range" min="5" max="30" step="1" value={settings.bladeThickness}
               onChange={(e) => handleSettingChange('bladeThickness', parseInt(e.target.value))}
+              className="w-full" />
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs text-slate-400">Blade movement speed</label>
+              <span className="text-xs font-bold text-white">{settings.bladeSpeed.toFixed(1)} rad/s</span>
+            </div>
+            <input type="range" min="0.2" max="8" step="0.1" value={settings.bladeSpeed}
+              onChange={(e) => handleSettingChange('bladeSpeed', parseFloat(e.target.value))}
+              className="w-full" />
+            <p className="mt-1 text-xs text-slate-400">Controls how quickly the two blades rotate in opposite directions.</p>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs text-slate-400">Ball size</label>
+              <span className="text-xs font-bold text-white">{settings.ballRadius} px</span>
+            </div>
+            <input type="range" min="3" max="18" step="1" value={settings.ballRadius}
+              onChange={(e) => handleSettingChange('ballRadius', parseInt(e.target.value))}
               className="w-full" />
           </div>
 
