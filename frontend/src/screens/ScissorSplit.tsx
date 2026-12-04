@@ -12,6 +12,7 @@ type Ball = {
   vy: number;
   color: string;
   cutCooldown: number;
+  splitBoostAge?: number; // seconds since cut; temporary 0.5s cutting impulse
 };
 
 type ScissorSplitSettings = {
@@ -219,6 +220,21 @@ export function ScissorSplitScreen({
     for (const ball of balls) {
       ball.cutCooldown = Math.max(0, ball.cutCooldown - simDt);
 
+      // A cut gives the two new pieces a brief, controlled 0.5s burst.
+      // The impulse smoothly decays back to normal speed instead of staying fast.
+      if (ball.splitBoostAge !== undefined && ball.splitBoostAge < 0.5) {
+        const oldAge = ball.splitBoostAge;
+        const newAge = Math.min(0.5, oldAge + simDt);
+        const oldFactor = 1 + 0.25 * (1 - oldAge / 0.5);
+        const newFactor = 1 + 0.25 * (1 - newAge / 0.5);
+        const decay = newFactor / oldFactor;
+        ball.vx *= decay;
+        ball.vy *= decay;
+        ball.splitBoostAge = newAge;
+      } else if (ball.splitBoostAge !== undefined) {
+        delete ball.splitBoostAge;
+      }
+
       const prevX = ball.x;
       const prevY = ball.y;
       const dx = ball.vx * simDt;
@@ -238,7 +254,7 @@ export function ScissorSplitScreen({
       // A single blade contact is a solid collision and rebounds the ball.
       // A split is allowed only when BOTH blades of the same pair contact the
       // same ball at the same instant while the scissor gap is closing.
-      for (let sample = 1; sample <= samples && !bladeCollision && !cutAt; sample++) {
+      for (let sample = 1; sample <= samples && !cutAt; sample++) {
         const t = sample / samples;
         const px = prevX + dx * t;
         const py = prevY + dy * t;
@@ -275,11 +291,15 @@ export function ScissorSplitScreen({
           ].filter((v): v is { blade: BladeSegment; hit: ReturnType<typeof distanceToSegment> } => v !== null);
           if (candidates.length) {
             const chosen = candidates.sort((a, b) => a.hit.distance - b.hit.distance)[0];
-            bladeCollision = {
-              x: px, y: py, t, blade: chosen.blade,
-              hitX: chosen.hit.x, hitY: chosen.hit.y, distance: chosen.hit.distance,
-            };
-            break;
+            if (!bladeCollision) {
+              bladeCollision = {
+                x: px, y: py, t, blade: chosen.blade,
+                hitX: chosen.hit.x, hitY: chosen.hit.y, distance: chosen.hit.distance,
+              };
+            }
+            // Keep sweeping later samples: the ball may become trapped between
+            // both blades later in this same frame. A single-blade hit alone
+            // remains a solid bounce if no two-blade cut is detected.
           }
         }
       }
@@ -287,18 +307,30 @@ export function ScissorSplitScreen({
       if (cutAt && next.length < MAX_BALLS - 1) {
         const incomingSpeed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
         const baseAngle = (cutAt.bladeA.angle + cutAt.bladeB.angle) / 2 + Math.PI / 2;
-        const speed = incomingSpeed * (0.9 + Math.random() * 0.2);
+        const speed = incomingSpeed * (0.9 + Math.random() * 0.1);
+        const splitImpulse = 1.25; // temporary +25% cutting burst, decays over 0.5s
         const spawnOffset = ballRadius + bladeHalfWidth + 2;
+        const safeCenterRadius = Math.max(0, boundary - ballRadius - 2);
         // Exactly one ball becomes exactly two: net population increase is +1.
         for (const side of [-1, 1]) {
           const a = baseAngle + side * (0.18 + Math.random() * 0.12);
+          let sx = cutAt.x + Math.cos(a) * spawnOffset;
+          let sy = cutAt.y + Math.sin(a) * spawnOffset;
+          // Keep both fragments safely inside the ring, even when the cut
+          // happens close to the boundary.
+          const spawnDist = Math.hypot(sx, sy);
+          if (spawnDist > safeCenterRadius && spawnDist > 0) {
+            sx = sx / spawnDist * safeCenterRadius;
+            sy = sy / spawnDist * safeCenterRadius;
+          }
           next.push({
-            x: cutAt.x + Math.cos(a) * spawnOffset,
-            y: cutAt.y + Math.sin(a) * spawnOffset,
-            vx: Math.cos(a) * speed,
-            vy: Math.sin(a) * speed,
+            x: sx,
+            y: sy,
+            vx: Math.cos(a) * speed * splitImpulse,
+            vy: Math.sin(a) * speed * splitImpulse,
             color: ball.color,
             cutCooldown: CUT_COOLDOWN_SECONDS,
+            splitBoostAge: 0,
           });
         }
         if (s.soundEnabled) playSound('metallicTap');
@@ -342,9 +374,20 @@ export function ScissorSplitScreen({
         // Separate the ball from the blade surface so it cannot remain embedded.
         ball.x = hitX + nx * (contactLimit + 1.25);
         ball.y = hitY + ny * (contactLimit + 1.25);
+        const bladeSafeRadius = Math.max(0, boundary - 1.5);
+        const bladePosDist = Math.hypot(ball.x, ball.y);
+        if (bladePosDist > bladeSafeRadius && bladePosDist > 0) {
+          ball.x = ball.x / bladePosDist * bladeSafeRadius;
+          ball.y = ball.y / bladePosDist * bladeSafeRadius;
+        }
         const remaining = simDt * (1 - t);
         ball.x += ball.vx * remaining;
         ball.y += ball.vy * remaining;
+        const afterTravelDist = Math.hypot(ball.x, ball.y);
+        if (afterTravelDist > bladeSafeRadius && afterTravelDist > 0) {
+          ball.x = ball.x / afterTravelDist * bladeSafeRadius;
+          ball.y = ball.y / afterTravelDist * bladeSafeRadius;
+        }
         next.push(ball);
         if (s.soundEnabled) playSound('metallicTap');
         continue;
