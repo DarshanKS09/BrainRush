@@ -647,8 +647,15 @@ export function ScissorSplitScreen({
       c.fillStyle = ball.color;
       c.shadowColor = ball.color;
       c.shadowBlur = 7;
-      c.beginPath(); c.arc(cx + ball.x, cy + ball.y, ballRadius, 0, Math.PI * 2); c.fill();
+      c.beginPath();
+      c.arc(cx + ball.x, cy + ball.y, ballRadius, 0, Math.PI * 2);
+      c.fill();
+      // Thin outline keeps neighbouring balls visually distinct when crowded.
+      // Rendering-only change: does not affect ball size, physics, or splitting.
       c.shadowBlur = 0;
+      c.lineWidth = 1;
+      c.strokeStyle = 'rgba(8, 12, 24, 0.95)';
+      c.stroke();
     }
 
     const activeBallCount = ballsRef.current.length;
