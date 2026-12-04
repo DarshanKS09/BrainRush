@@ -256,15 +256,10 @@ export function ScissorSplitScreen({
           const touchesB = hitB.distance <= contactLimit;
 
           if (touchesA && touchesB && ball.cutCooldown <= 0 && Math.hypot(px, py) >= hubClearance) {
-            // The angular gap is closing when the separation of the two
-            // blade directions is decreasing at this instant.
-            const relativeAngle = bladeA.angle - bladeB.angle;
-            const relativeOmega = bladeA.omega - bladeB.omega;
-            const gapIsClosing = Math.sin(relativeAngle) * relativeOmega < -1e-5;
-            if (gapIsClosing) {
-              cutAt = { x: px, y: py, bladeA, bladeB, t };
-              break;
-            }
+            // Contact with both blades of the same pair is the split condition.
+            // Do not require a particular rotation direction or closing phase.
+            cutAt = { x: px, y: py, bladeA, bladeB, t };
+            break;
           }
 
           // Either blade is a solid obstacle, even when the other blade is
