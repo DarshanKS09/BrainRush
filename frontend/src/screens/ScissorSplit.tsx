@@ -12,7 +12,6 @@ type Ball = {
   vy: number;
   color: string;
   cutCooldown: number;
-  splitBoostAge?: number; // seconds since cut; temporary 0.5s cutting impulse
 };
 
 type ScissorSplitSettings = {
@@ -220,21 +219,6 @@ export function ScissorSplitScreen({
     for (const ball of balls) {
       ball.cutCooldown = Math.max(0, ball.cutCooldown - simDt);
 
-      // A cut gives the two new pieces a brief, controlled 0.5s burst.
-      // The impulse smoothly decays back to normal speed instead of staying fast.
-      if (ball.splitBoostAge !== undefined && ball.splitBoostAge < 0.5) {
-        const oldAge = ball.splitBoostAge;
-        const newAge = Math.min(0.5, oldAge + simDt);
-        const oldFactor = 1 + 0.25 * (1 - oldAge / 0.5);
-        const newFactor = 1 + 0.25 * (1 - newAge / 0.5);
-        const decay = newFactor / oldFactor;
-        ball.vx *= decay;
-        ball.vy *= decay;
-        ball.splitBoostAge = newAge;
-      } else if (ball.splitBoostAge !== undefined) {
-        delete ball.splitBoostAge;
-      }
-
       const prevX = ball.x;
       const prevY = ball.y;
       const dx = ball.vx * simDt;
@@ -305,10 +289,9 @@ export function ScissorSplitScreen({
       }
 
       if (cutAt && next.length < MAX_BALLS - 1) {
-        const incomingSpeed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
         const baseAngle = (cutAt.bladeA.angle + cutAt.bladeB.angle) / 2 + Math.PI / 2;
-        const speed = incomingSpeed * (0.9 + Math.random() * 0.1);
-        const splitImpulse = 1.25; // temporary +25% cutting burst, decays over 0.5s
+        // Both fragments inherit the configured normal ball speed.
+        const speed = s.ballSpeed;
         const spawnOffset = ballRadius + bladeHalfWidth + 2;
         const safeCenterRadius = Math.max(0, boundary - ballRadius - 2);
         // Exactly one ball becomes exactly two: net population increase is +1.
@@ -326,11 +309,10 @@ export function ScissorSplitScreen({
           next.push({
             x: sx,
             y: sy,
-            vx: Math.cos(a) * speed * splitImpulse,
-            vy: Math.sin(a) * speed * splitImpulse,
+            vx: Math.cos(a) * speed,
+            vy: Math.sin(a) * speed,
             color: ball.color,
             cutCooldown: CUT_COOLDOWN_SECONDS,
-            splitBoostAge: 0,
           });
         }
         if (s.soundEnabled) playSound('metallicTap');
@@ -371,6 +353,18 @@ export function ScissorSplitScreen({
           ball.vy = relativeVy + bladeVy;
         }
 
+        // Moving blades can transfer their own tangential velocity to the ball.
+        // Keep the rebound direction, but clamp its magnitude to the configured
+        // normal ball speed so blade contact never creates a sudden speed burst.
+        const reboundSpeed = Math.hypot(ball.vx, ball.vy);
+        if (reboundSpeed > 1e-8) {
+          ball.vx = (ball.vx / reboundSpeed) * s.ballSpeed;
+          ball.vy = (ball.vy / reboundSpeed) * s.ballSpeed;
+        } else {
+          ball.vx = -nx * s.ballSpeed;
+          ball.vy = -ny * s.ballSpeed;
+        }
+
         // Separate the ball from the blade surface so it cannot remain embedded.
         ball.x = hitX + nx * (contactLimit + 1.25);
         ball.y = hitY + ny * (contactLimit + 1.25);
@@ -383,10 +377,26 @@ export function ScissorSplitScreen({
         const remaining = simDt * (1 - t);
         ball.x += ball.vx * remaining;
         ball.y += ball.vy * remaining;
+        // If the remaining movement reaches the ring, perform a real inward
+        // bounce instead of merely clamping the position. Position-only clamping
+        // leaves outward velocity intact and makes balls pile up at the edge.
         const afterTravelDist = Math.hypot(ball.x, ball.y);
-        if (afterTravelDist > bladeSafeRadius && afterTravelDist > 0) {
-          ball.x = ball.x / afterTravelDist * bladeSafeRadius;
-          ball.y = ball.y / afterTravelDist * bladeSafeRadius;
+        if (afterTravelDist > boundary - 1.5 && afterTravelDist > 0) {
+          const wallNx = ball.x / afterTravelDist;
+          const wallNy = ball.y / afterTravelDist;
+          const outwardSpeed = ball.vx * wallNx + ball.vy * wallNy;
+          if (outwardSpeed > 0) {
+            ball.vx -= 2 * outwardSpeed * wallNx;
+            ball.vy -= 2 * outwardSpeed * wallNy;
+          }
+          ball.x = wallNx * (boundary - 1.5);
+          ball.y = wallNy * (boundary - 1.5);
+          // Keep the same configured speed after the wall response.
+          const wallBounceSpeed = Math.hypot(ball.vx, ball.vy);
+          if (wallBounceSpeed > 1e-8) {
+            ball.vx = ball.vx / wallBounceSpeed * s.ballSpeed;
+            ball.vy = ball.vy / wallBounceSpeed * s.ballSpeed;
+          }
         }
         next.push(ball);
         if (s.soundEnabled) playSound('metallicTap');
