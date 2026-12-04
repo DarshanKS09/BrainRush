@@ -325,7 +325,6 @@ export function ScissorSplitScreen({
       const bladeTravel = bladeLength * Math.abs(scissorOmega) * simDt;
       const samples = Math.max(4, Math.min(48, Math.ceil(Math.max(travel, bladeTravel) / Math.max(1.5, ballRadius * 0.35))));
       const contactLimit = ballRadius + bladeHalfWidth;
-      const hubClearance = Math.max(10, s.bladeThickness * 0.9) + ballRadius * 0.35;
 
       let bladeCollision: { x: number; y: number; t: number; blade: BladeSegment; hitX: number; hitY: number; distance: number } | null = null;
       let cutAt: { x: number; y: number; bladeA: BladeSegment; bladeB: BladeSegment; t: number } | null = null;
@@ -354,7 +353,9 @@ export function ScissorSplitScreen({
           const touchesA = hitA.distance <= contactLimit;
           const touchesB = hitB.distance <= contactLimit;
 
-          if (touchesA && touchesB && ball.cutCooldown <= 0 && Math.hypot(px, py) >= hubClearance) {
+          // Split anywhere along the blade pair, including the inner/root, middle,
+          // and outer/tip sections. Do not exclude the pivot-side part of either blade.
+          if (touchesA && touchesB && ball.cutCooldown <= 0) {
             // Both blades are holding the ball: accumulate a short trap interval.
             // This avoids splitting on a fleeting graze, while preventing the
             // moving blades from carrying the ball around.
