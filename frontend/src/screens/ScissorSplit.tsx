@@ -53,7 +53,7 @@ function makeIdleBall(color: string): Ball {
 
 // ---------- Counter-rotating scissor geometry ----------
 
-type BladeSegment = { ax: number; ay: number; bx: number; by: number; angle: number };
+type BladeSegment = { ax: number; ay: number; bx: number; by: number; angle: number; omega: number };
 
 function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
   const dx = bx - ax;
@@ -65,19 +65,19 @@ function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: n
   return { distance: Math.hypot(px - qx, py - qy), x: qx, y: qy };
 }
 
-function getBladeSegments(angle: number, count: number, length: number): BladeSegment[] {
+function getBladeSegments(angle: number, count: number, length: number, angularSpeed = 1): BladeSegment[] {
   const segments: BladeSegment[] = [];
   const safeCount = Math.max(1, Math.min(12, Math.floor(count)));
-  // Each scissor pair has two independent blades. One rotates clockwise,
-  // the other counter-clockwise. Extra pairs receive evenly spaced phases.
+  // Each scissor is a pair of separate pivoted blades (rays), not two
+  // diameter lines. The first blade rotates clockwise and the second counter-clockwise.
   for (let i = 0; i < safeCount; i++) {
     const phase = (Math.PI * i) / safeCount;
     const a1 = phase + angle;
     const a2 = phase - angle;
-    for (const a of [a1, a2]) {
+    for (const [a, omega] of [[a1, angularSpeed], [a2, -angularSpeed]] as const) {
       const dx = Math.cos(a) * length;
       const dy = Math.sin(a) * length;
-      segments.push({ ax: -dx, ay: -dy, bx: dx, by: dy, angle: a });
+      segments.push({ ax: 0, ay: 0, bx: dx, by: dy, angle: a, omega });
     }
   }
   return segments;
@@ -225,66 +225,80 @@ export function ScissorSplitScreen({
       const dy = ball.vy * simDt;
       const endX = prevX + dx;
       const endY = prevY + dy;
-
-      // A ball is cut ONLY when it is simultaneously contacted by BOTH
-      // blades of the same scissor pair. Touching one blade is not a cut.
-      // Sample both the ball path and blade rotation to avoid tunnelling.
-      let cutAt: { x: number; y: number; bladeAngle: number } | null = null;
       const travel = Math.hypot(dx, dy);
-      const samples = Math.max(4, Math.min(24, Math.ceil(travel / Math.max(2, ballRadius * 0.5))));
+      const bladeTravel = bladeLength * Math.abs(scissorOmega) * simDt;
+      const samples = Math.max(4, Math.min(48, Math.ceil(Math.max(travel, bladeTravel) / Math.max(1.5, ballRadius * 0.35))));
       const contactLimit = ballRadius + bladeHalfWidth;
       const hubClearance = Math.max(10, s.bladeThickness * 0.9) + ballRadius * 0.35;
-      for (let sample = 1; sample <= samples && !cutAt && ball.cutCooldown <= 0; sample++) {
+
+      let bladeCollision: { x: number; y: number; t: number; blade: BladeSegment; hitX: number; hitY: number; distance: number } | null = null;
+      let cutAt: { x: number; y: number; bladeA: BladeSegment; bladeB: BladeSegment; t: number } | null = null;
+
+      // Sweep the moving ball against both independently moving blade capsules.
+      // A single blade contact is a solid collision and rebounds the ball.
+      // A split is allowed only when BOTH blades of the same pair contact the
+      // same ball at the same instant while the scissor gap is closing.
+      for (let sample = 1; sample <= samples && !bladeCollision && !cutAt; sample++) {
         const t = sample / samples;
         const px = prevX + dx * t;
         const py = prevY + dy * t;
         const frameAngle = scissorStart + scissorOmega * simDt * t;
-        const blades = getBladeSegments(frameAngle, s.bladeCount, bladeLength);
+        const blades = getBladeSegments(frameAngle, s.bladeCount, bladeLength, scissorOmega);
 
-        // getBladeSegments returns two consecutive blades for each pair.
         for (let pair = 0; pair < blades.length; pair += 2) {
           const bladeA = blades[pair];
           const bladeB = blades[pair + 1];
           if (!bladeA || !bladeB) continue;
 
           const hitA = distanceToSegment(px, py, bladeA.ax, bladeA.ay, bladeA.bx, bladeA.by);
-          if (hitA.distance > contactLimit) continue;
-
           const hitB = distanceToSegment(px, py, bladeB.ax, bladeB.ay, bladeB.bx, bladeB.by);
-          if (hitB.distance > contactLimit) continue;
+          const touchesA = hitA.distance <= contactLimit;
+          const touchesB = hitB.distance <= contactLimit;
 
-          // Both blades must touch the same ball at the same sampled instant.
-          // Ignore the central pivot: it is a joint, not a cutting edge.
-          const contactRadius = Math.hypot(px, py);
-          if (contactRadius < hubClearance) continue;
+          if (touchesA && touchesB && ball.cutCooldown <= 0 && Math.hypot(px, py) >= hubClearance) {
+            // The angular gap is closing when the separation of the two
+            // blade directions is decreasing at this instant.
+            const relativeAngle = bladeA.angle - bladeB.angle;
+            const relativeOmega = bladeA.omega - bladeB.omega;
+            const gapIsClosing = Math.sin(relativeAngle) * relativeOmega < -1e-5;
+            if (gapIsClosing) {
+              cutAt = { x: px, y: py, bladeA, bladeB, t };
+              break;
+            }
+          }
 
-          // Require the ball to be in the shared cutting zone, not merely
-          // touching two unrelated blades from different scissor pairs.
-          const avgAngle = Math.atan2(
-            Math.sin(bladeA.angle) + Math.sin(bladeB.angle),
-            Math.cos(bladeA.angle) + Math.cos(bladeB.angle),
-          );
-          cutAt = { x: px, y: py, bladeAngle: avgAngle };
-          break;
+          // Either blade is a solid obstacle, even when the other blade is
+          // nowhere near the ball. Keep the earliest contact for response.
+          const candidates = [
+            touchesA ? { blade: bladeA, hit: hitA } : null,
+            touchesB ? { blade: bladeB, hit: hitB } : null,
+          ].filter((v): v is { blade: BladeSegment; hit: ReturnType<typeof distanceToSegment> } => v !== null);
+          if (candidates.length) {
+            const chosen = candidates.sort((a, b) => a.hit.distance - b.hit.distance)[0];
+            bladeCollision = {
+              x: px, y: py, t, blade: chosen.blade,
+              hitX: chosen.hit.x, hitY: chosen.hit.y, distance: chosen.hit.distance,
+            };
+            break;
+          }
         }
       }
 
       if (cutAt && next.length < MAX_BALLS - 1) {
         const incomingSpeed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
-        // Push the two pieces away from the moving blade, with a little
-        // randomized spread so they do not overlap or immediately re-cut.
-        const bladeNormalAngle = cutAt.bladeAngle + Math.PI / 2;
-        const baseAngle = bladeNormalAngle + (Math.random() - 0.5) * 0.7;
+        const baseAngle = (cutAt.bladeA.angle + cutAt.bladeB.angle) / 2 + Math.PI / 2;
         const speed = incomingSpeed * (0.9 + Math.random() * 0.2);
         const spawnOffset = ballRadius + bladeHalfWidth + 2;
+        // Exactly one ball becomes exactly two: net population increase is +1.
         for (const side of [-1, 1]) {
-          const a = baseAngle + side * (0.16 + Math.random() * 0.12);
-          const vx = Math.cos(a) * speed;
-          const vy = Math.sin(a) * speed;
+          const a = baseAngle + side * (0.18 + Math.random() * 0.12);
           next.push({
             x: cutAt.x + Math.cos(a) * spawnOffset,
             y: cutAt.y + Math.sin(a) * spawnOffset,
-            vx, vy, color: ball.color, cutCooldown: CUT_COOLDOWN_SECONDS,
+            vx: Math.cos(a) * speed,
+            vy: Math.sin(a) * speed,
+            color: ball.color,
+            cutCooldown: CUT_COOLDOWN_SECONDS,
           });
         }
         if (s.soundEnabled) playSound('metallicTap');
@@ -292,7 +306,51 @@ export function ScissorSplitScreen({
         continue;
       }
 
-      // Outer-ring collision is bounce-only. It never splits or escapes.
+      if (bladeCollision) {
+        const { x: px, y: py, t, blade, hitX, hitY } = bladeCollision;
+        let nx = px - hitX;
+        let ny = py - hitY;
+        let normalLength = Math.hypot(nx, ny);
+        if (normalLength < 1e-6) {
+          // If the ball centre lies exactly on the blade centreline, choose
+          // the side normal that opposes its motion relative to the blade.
+          nx = -Math.sin(blade.angle);
+          ny = Math.cos(blade.angle);
+          const pivotVx = -blade.omega * hitY;
+          const pivotVy = blade.omega * hitX;
+          const relativeDot = (ball.vx - pivotVx) * nx + (ball.vy - pivotVy) * ny;
+          if (relativeDot > 0) { nx = -nx; ny = -ny; }
+          normalLength = 1;
+        }
+        nx /= normalLength;
+        ny /= normalLength;
+
+        // Treat the blade as a moving solid capsule. Reflect relative velocity
+        // using the blade's local tangential velocity at the contact point.
+        const bladeVx = -blade.omega * hitY;
+        const bladeVy = blade.omega * hitX;
+        let relativeVx = ball.vx - bladeVx;
+        let relativeVy = ball.vy - bladeVy;
+        const normalVelocity = relativeVx * nx + relativeVy * ny;
+        if (normalVelocity < 0) {
+          relativeVx -= 2 * normalVelocity * nx;
+          relativeVy -= 2 * normalVelocity * ny;
+          ball.vx = relativeVx + bladeVx;
+          ball.vy = relativeVy + bladeVy;
+        }
+
+        // Separate the ball from the blade surface so it cannot remain embedded.
+        ball.x = hitX + nx * (contactLimit + 1.25);
+        ball.y = hitY + ny * (contactLimit + 1.25);
+        const remaining = simDt * (1 - t);
+        ball.x += ball.vx * remaining;
+        ball.y += ball.vy * remaining;
+        next.push(ball);
+        if (s.soundEnabled) playSound('metallicTap');
+        continue;
+      }
+
+      // No scissor contact: advance normally, then check the outer ring.
       const a = dx * dx + dy * dy;
       const qb = 2 * (prevX * dx + prevY * dy);
       const qc = prevX * prevX + prevY * prevY - boundary * boundary;
@@ -322,8 +380,7 @@ export function ScissorSplitScreen({
       const impactDist = Math.hypot(impactX, impactY) || 1;
       const nx = impactX / impactDist;
       const ny = impactY / impactDist;
-      // The ring is completely closed: every outer-wall contact is a bounce.
-      // Wall collisions NEVER split, duplicate, or remove a ball.
+      // Outer-ring collision is always bounce-only. It never splits a ball.
       const radialVelocity = ball.vx * nx + ball.vy * ny;
       if (radialVelocity > 0) {
         ball.vx -= 2 * radialVelocity * nx;
@@ -381,7 +438,7 @@ export function ScissorSplitScreen({
     c.save();
     c.translate(cx, cy);
     const bladeLength = Math.min(s.bladeLength, ringRadius * 0.88);
-    const blades = getBladeSegments(scissorAngleRef.current, s.bladeCount, bladeLength);
+    const blades = getBladeSegments(scissorAngleRef.current, s.bladeCount, bladeLength, s.bladeSpeed);
     for (const blade of blades) drawMetalBlade(c, blade, s.bladeThickness);
     // Central pivot cap over the crossing blades.
     const hub = c.createRadialGradient(-3, -3, 1, 0, 0, Math.max(9, s.bladeThickness * 0.9));
