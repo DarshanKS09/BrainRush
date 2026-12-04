@@ -34,15 +34,15 @@ const DEFAULT_SETTINGS: ScissorSplitSettings = {
   gapSize: 0.4, // radians - escape gap
   ballColor: '#22d3ee',
   soundEnabled: true,
-  bladeCount: 2,
-  bladeLength: 100,
+  bladeCount: 1,
+  bladeLength: 150,
   bladeThickness: 15,
 };
 
 // Color presets for balls
 const COLOR_PRESETS = ['#22d3ee', '#8b5cf6', '#e879f9', '#fbbf24', '#34d399', '#f87171', '#ffffff', '#f472b6'];
 const BALL_RADIUS = 6;
-const MAX_BALLS = 50000;
+const MAX_BALLS = 5000;
 const ESCAPE_EFFECT_MS = 600;
 
 // ---------- Utility functions ----------
@@ -63,134 +63,60 @@ function makeIdleBall(color: string): Ball {
   return { x: 0, y: 0, vx: 0, vy: 0, color, escaped: false, escapeTime: 0 };
 }
 
-// ---------- Scissor / Blade utilities ----------
+// ---------- Counter-rotating scissor geometry ----------
 
-/**
- * Compute the two blade edge angles for a scissor at the given rotation angle.
- * 
- * For a scissor at rotation angle `rot`:
- * - The pivot is at radius from center (60% of ring radius)
- * - Each blade has `length` and `thickness`
- * - The "inner" edge faces the center, the "outer" edge faces outward
- * - The cutting region is between the two blades of the scissor
- */
-function computeBladeAngles(
-  rot: number,
-  ringRadius: number,
-  bladeThickness: number,
-  side: -1 | 1
-): { innerAngle: number; outerAngle: number } {
-  // The blade orientation: pointing outward from the pivot
-  // Inner edge is at angle rot + side * (π/2 - smallOffset)
-  // Outer edge is at angle rot + side * (π/2 + smallOffset)
-  // This creates a "V" shape opening toward the center
+type BladeSegment = { ax: number; ay: number; bx: number; by: number; angle: number };
 
-  const baseAngle = rot + side * Math.PI / 2; // blades point generally outward
-
-  // The blade has thickness - the inner/outer edges are offset by half the thickness
-  const halfThickness = bladeThickness / 2;
-
-  // Inner edge faces toward center, outer edge faces away
-  const innerAngle = baseAngle - side * halfThickness / ringRadius;
-  const outerAngle = baseAngle + side * halfThickness / ringRadius;
-
-  return { innerAngle, outerAngle };
+function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSq = dx * dx + dy * dy;
+  const t = lengthSq > 1e-9 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSq)) : 0;
+  const qx = ax + t * dx;
+  const qy = ay + t * dy;
+  return { distance: Math.hypot(px - qx, py - qy), x: qx, y: qy };
 }
 
-/**
- * Determine if a point (px, py) is inside the cutting region of a blade.
- * The cutting region is the area between the inner and outer edges of the blade,
- * at a distance from the pivot along the blade direction.
- */
-function isInCuttingRegion(
-  px: number,
-  py: number,
-  bx: number,
-  by: number,
-  bladeInnerAngle: number,
-  bladeOuterAngle: number,
-  bladeLength: number,
-  bladeThickness: number
-): boolean {
-  // Vector from pivot to point
-  const dx = px - bx;
-  const dy = py - by;
-  const distFromPivot = Math.hypot(dx, dy);
-
-  if (distFromPivot > bladeLength + BALL_RADIUS) return false;
-  if (distFromPivot < BALL_RADIUS) return false; // too close to pivot
-
-  // Angle of point relative to pivot
-  const pointAngle = Math.atan2(dy, dx);
-
-  // Check if point angle is between the inner and outer blade edges
-  // Normalize angles for comparison
-  const normalizedInner = normAngle(bladeInnerAngle);
-  const normalizedOuter = normAngle(bladeOuterAngle);
-
-  // The cutting region spans from innerAngle to outerAngle
-  // depending on which side the blade is on
-  let inRange = false;
-
-  if (normalizedInner < normalizedOuter) {
-    inRange = angularDist(normalizedInner, pointAngle) < angularDist(normalizedInner, normalizedOuter);
-  } else {
-    // wraps around 2π
-    inRange = angularDist(normalizedInner, pointAngle) + angularDist(pointAngle, normalizedOuter) > angularDist(normalizedInner, normalizedOuter) || angularDist(normalizedInner, pointAngle) < angularDist(normalizedInner, normalizedOuter);
+function getBladeSegments(angle: number, count: number, length: number): BladeSegment[] {
+  const segments: BladeSegment[] = [];
+  const safeCount = Math.max(1, Math.min(12, Math.floor(count)));
+  // Each scissor pair has two independent blades. One rotates clockwise,
+  // the other counter-clockwise. Extra pairs receive evenly spaced phases.
+  for (let i = 0; i < safeCount; i++) {
+    const phase = (Math.PI * i) / safeCount;
+    const a1 = phase + angle;
+    const a2 = phase - angle;
+    for (const a of [a1, a2]) {
+      const dx = Math.cos(a) * length;
+      const dy = Math.sin(a) * length;
+      segments.push({ ax: -dx, ay: -dy, bx: dx, by: dy, angle: a });
+    }
   }
-
-  // Also check radial distance - the blade has thickness
-  const radialFactor = distFromPivot / bladeLength;
-  const withinThickness = radialFactor >= 0.5 - 0.5 * bladeThickness / bladeLength && radialFactor <= 0.5 + 0.5 * bladeThickness / bladeLength;
-
-  // The effective cutting area is closer to the blade tip (outer third)
-  // but we allow the whole blade length for simplicity
-  const inRadialBand = radialFactor >= 0.3 && radialFactor <= 1;
-
-  return inRange && withinThickness && inRadialBand;
+  return segments;
 }
 
-/**
- * Compute the cutting region for all scissors at the given rotation angle.
- * Returns an array of cutting regions, each defined by:
- * - pivot point (bx, by)
- * - inner and outer blade angles
- */
-function computeAllCuttingRegions(
-  rot: number,
-  ringRadius: number,
-  bladeCount: number,
-  bladeLength: number,
-  bladeThickness: number
-) {
-  const pivotRadius = ringRadius * 0.6; // blades are 60% inward from ring radius
-  const cuttingRegions = [];
-
-  // Distribute scissors evenly around the ring
-  const angleStep = (Math.PI * 2) / bladeCount;
-
-  for (let i = 0; i < bladeCount; i++) {
-    const scissorRot = rot + (i * angleStep);
-    const side = i % 2 === 0 ? 1 : -1; // alternate blade directions
-    const { innerAngle, outerAngle } = computeBladeAngles(
-      scissorRot, ringRadius, bladeThickness, side
-    );
-
-    const pivotAngle = scissorRot;
-    const bx = Math.cos(pivotAngle) * pivotRadius;
-    const by = Math.sin(pivotAngle) * pivotRadius;
-
-    cuttingRegions.push({
-      bx,
-      by,
-      innerAngle,
-      outerAngle,
-      bladeLength,
-      bladeThickness,
-    });
-  }
-
-  return cuttingRegions;
+function drawMetalBlade(ctx: CanvasRenderingContext2D, blade: BladeSegment, thickness: number) {
+  const { ax, ay, bx, by } = blade;
+  // A rounded metallic blade with a bright edge and darker underside.
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(35, 42, 60, 0.95)';
+  ctx.lineWidth = thickness + 4;
+  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  const metal = ctx.createLinearGradient(ax, ay, bx, by);
+  metal.addColorStop(0, '#68738c');
+  metal.addColorStop(0.22, '#e7edf8');
+  metal.addColorStop(0.5, '#9ba8c0');
+  metal.addColorStop(0.78, '#edf2fb');
+  metal.addColorStop(1, '#68738c');
+  ctx.strokeStyle = metal;
+  ctx.lineWidth = thickness;
+  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+  ctx.lineWidth = Math.max(1, thickness * 0.12);
+  ctx.beginPath(); ctx.moveTo(ax * 0.92, ay * 0.92); ctx.lineTo(bx * 0.92, by * 0.92); ctx.stroke();
+  ctx.restore();
 }
 
 // ---------- Scissor Split Screen ----------
@@ -213,6 +139,7 @@ export function ScissorSplitScreen({
   const animationRef = useRef<number>(0);
   const ballsRef = useRef<Ball[]>([makeIdleBall(DEFAULT_SETTINGS.ballColor)]);
   const ringAngleRef = useRef(0);
+  const scissorAngleRef = useRef(0);
   const phaseRef = useRef<Phase>('idle');
   const settingsRef = useRef<ScissorSplitSettings>(DEFAULT_SETTINGS);
   const lastTimeRef = useRef(0);
@@ -244,6 +171,7 @@ export function ScissorSplitScreen({
     const s = settingsRef.current;
     ballsRef.current = [makeIdleBall(s.ballColor)];
     ringAngleRef.current = 0;
+    scissorAngleRef.current = 0;
     escapedCountRef.current = 0;
     setEscapedCount(0);
     setBallCountLive(1);
@@ -267,6 +195,7 @@ export function ScissorSplitScreen({
       },
     ];
     ringAngleRef.current = 0;
+    scissorAngleRef.current = 0;
     escapedCountRef.current = 0;
     setEscapedCount(0);
     setBallCountLive(1);
@@ -284,29 +213,25 @@ export function ScissorSplitScreen({
     const balls = ballsRef.current;
     const container = containerRef.current;
     if (!container) return;
-
     const viewport = container.getBoundingClientRect();
     const cw = viewport.width;
     const ch = viewport.height;
     if (cw <= 0 || ch <= 0) return;
 
     const ringRadius = Math.min(cw, ch) * 0.38;
-    const B = ringRadius - BALL_RADIUS;
-    const gapSize = s.gapSize;
-    const simSpeed = 1;
+    const boundary = ringRadius - BALL_RADIUS;
+    const simDt = Math.min(dt, 0.05);
+    const ringStart = ringAngleRef.current;
+    const ringOmega = s.ringRotationSpeed * s.ringRotationDirection;
+    ringAngleRef.current += ringOmega * simDt;
 
-    const ringAngleStart = ringAngleRef.current;
-    const rotationPerSecond = s.ringRotationSpeed * s.ringRotationDirection;
-    ringAngleRef.current += rotationPerSecond * dt * simSpeed;
-
-    // Compute all cutting regions for the current rotation
-    const cuttingRegions = computeAllCuttingRegions(
-      ringAngleRef.current,
-      ringRadius,
-      s.bladeCount,
-      s.bladeLength,
-      s.bladeThickness
-    );
+    // Counter-rotating scissors are independent of the ring. The angular
+    // separation changes continuously because the two blades move oppositely.
+    const scissorStart = scissorAngleRef.current;
+    const scissorOmega = 2.2;
+    scissorAngleRef.current += scissorOmega * simDt;
+    const bladeLength = Math.min(s.bladeLength, ringRadius * 0.88);
+    const bladeHalfWidth = Math.max(3, s.bladeThickness * 0.5);
 
     const next: Ball[] = [];
     let anyEscaped = false;
@@ -314,75 +239,78 @@ export function ScissorSplitScreen({
 
     for (const ball of balls) {
       if (ball.escaped) {
-        ball.x += ball.vx * dt * simSpeed;
-        ball.y += ball.vy * dt * simSpeed;
+        ball.x += ball.vx * simDt;
+        ball.y += ball.vy * simDt;
         if (now - ball.escapeTime < ESCAPE_EFFECT_MS) next.push(ball);
         continue;
       }
 
-      // Recover any ball that was left at/outside the collision radius by a
-      // previous frame. Never allow an outward-moving ball to remain outside.
-      let dist = Math.hypot(ball.x, ball.y);
-      if (dist >= B) {
-        const nx = dist > 1e-9 ? ball.x / dist : 1;
-        const ny = dist > 1e-9 ? ball.y / dist : 0;
-        const radialVelocity = ball.vx * nx + ball.vy * ny;
-        const angle = Math.atan2(ball.y, ball.x);
-        const ringAngleNow = normAngle(ringAngleStart);
-        const currentlyInGap = angularDist(angle, ringAngleNow) < gapSize / 2;
-
-        if (currentlyInGap && radialVelocity > 0) {
-          // A ball already crossing the opening is allowed to leave.
-          ball.x += ball.vx * dt * simSpeed;
-          ball.y += ball.vy * dt * simSpeed;
-          if (Math.hypot(ball.x, ball.y) > ringRadius + BALL_RADIUS) {
-            ball.escaped = true;
-            ball.escapeTime = now;
-            escapedCountRef.current++;
-            anyEscaped = true;
-          }
-          next.push(ball);
-          continue;
-        }
-
-        if (radialVelocity > 0) {
-          // Reflect immediately if numerical drift put the ball outside.
-          ball.vx -= 2 * radialVelocity * nx;
-          ball.vy -= 2 * radialVelocity * ny;
-        }
-        ball.x = nx * (B - 2.5);
-        ball.y = ny * (B - 2.5);
-      }
-
       const prevX = ball.x;
       const prevY = ball.y;
-      const dx = ball.vx * dt * simSpeed;
-      const dy = ball.vy * dt * simSpeed;
+      const dx = ball.vx * simDt;
+      const dy = ball.vy * simDt;
       const endX = prevX + dx;
       const endY = prevY + dy;
 
-      // Swept collision against the circle. Since the ball starts inside,
-      // the positive quadratic root is the first outward contact.
-      const a = dx * dx + dy * dy;
-      const b = 2 * (prevX * dx + prevY * dy);
-      const c = prevX * prevX + prevY * prevY - B * B;
-      const discriminant = b * b - 4 * a * c;
-
-      let impactT = -1;
-      if (a > 1e-12 && discriminant >= 0) {
-        const sqrtD = Math.sqrt(discriminant);
-        const t1 = (-b - sqrtD) / (2 * a);
-        const t2 = (-b + sqrtD) / (2 * a);
-        for (const t of [t1, t2]) {
-          if (t < 0 || t > 1) continue;
-          const px = prevX + dx * t;
-          const py = prevY + dy * t;
-          const pd = Math.hypot(px, py) || 1;
-          const nx = px / pd;
-          const ny = py / pd;
-          if (ball.vx * nx + ball.vy * ny > 1e-7) {
-            impactT = t;
+      // Swept blade collision: sample the ball path and the blade rotation
+      // through the frame, so fast balls cannot tunnel through a blade.
+      let cutAt: { x: number; y: number; bladeAngle: number } | null = null;
+      const travel = Math.hypot(dx, dy);
+      const samples = Math.max(3, Math.min(12, Math.ceil(travel / Math.max(3, BALL_RADIUS))));
+      for (let sample = 1; sample <= samples && !cutAt; sample++) {
+        const t = sample / samples;
+        const px = prevX + dx * t;
+        const py = prevY + dy * t;
+        const frameAngle = scissorStart + scissorOmega * simDt * t;
+        const blades = getBladeSegments(frameAngle, s.bladeCount, bladeLength);
+        for (const blade of blades) {
+          const hit = distanceToSegment(px, py, blade.ax, blade.ay, blade.bx, blade.by);
+          if (hit.distance <= BALL_RADIUS + bladeHalfWidth) {
+            // Ignore the tiny pivot hub; it is a joint, not a cutting edge.
+            if (Math.hypot(hit.x, hit.y) < Math.max(10, s.bladeThickness * 0.9)) continue;
+            cutAt = { x: px, y: py, bladeAngle: blade.angle };
             break;
+          }
+        }
+      }
+
+      if (cutAt && next.length < MAX_BALLS - 1) {
+        const incomingSpeed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
+        // Push the two pieces away from the moving blade, with a little
+        // randomized spread so they do not overlap or immediately re-cut.
+        const bladeNormalAngle = cutAt.bladeAngle + Math.PI / 2;
+        const baseAngle = bladeNormalAngle + (Math.random() - 0.5) * 0.7;
+        const speed = incomingSpeed * (0.9 + Math.random() * 0.2);
+        const spawnOffset = BALL_RADIUS + bladeHalfWidth + 2;
+        for (const side of [-1, 1]) {
+          const a = baseAngle + side * (0.16 + Math.random() * 0.12);
+          const vx = Math.cos(a) * speed;
+          const vy = Math.sin(a) * speed;
+          next.push({
+            x: cutAt.x + Math.cos(a) * spawnOffset,
+            y: cutAt.y + Math.sin(a) * spawnOffset,
+            vx, vy, color: ball.color, escaped: false, escapeTime: 0,
+          });
+        }
+        if (s.soundEnabled) playSound('metallicTap');
+        haptic('light');
+        continue;
+      }
+
+      // Outer-ring collision is ONLY a bounce/escape event. It never splits.
+      const a = dx * dx + dy * dy;
+      const qb = 2 * (prevX * dx + prevY * dy);
+      const qc = prevX * prevX + prevY * prevY - boundary * boundary;
+      const disc = qb * qb - 4 * a * qc;
+      let impactT = -1;
+      if (a > 1e-12 && disc >= 0) {
+        const root = Math.sqrt(disc);
+        for (const t of [(-qb - root) / (2 * a), (-qb + root) / (2 * a)]) {
+          if (t >= 0 && t <= 1) {
+            const ix = prevX + dx * t;
+            const iy = prevY + dy * t;
+            const id = Math.hypot(ix, iy) || 1;
+            if ((ball.vx * ix + ball.vy * iy) / id > 0) { impactT = t; break; }
           }
         }
       }
@@ -400,13 +328,10 @@ export function ScissorSplitScreen({
       const nx = impactX / impactDist;
       const ny = impactY / impactDist;
       const impactAngle = Math.atan2(impactY, impactX);
-      const impactRingAngle = normAngle(
-        ringAngleStart + rotationPerSecond * impactT * dt * simSpeed
-      );
-      const inGap = angularDist(impactAngle, impactRingAngle) < gapSize / 2;
+      const gapCenter = ringStart + ringOmega * simDt * impactT;
+      const inGap = angularDist(impactAngle, gapCenter) < s.gapSize / 2;
 
-      if (inGap) {
-        // The opening is the only place where outward travel is permitted.
+      if (inGap && ball.vx * nx + ball.vy * ny > 0) {
         ball.x = endX;
         ball.y = endY;
         if (Math.hypot(ball.x, ball.y) > ringRadius + BALL_RADIUS) {
@@ -416,156 +341,16 @@ export function ScissorSplitScreen({
           anyEscaped = true;
         }
         next.push(ball);
-        continue;
-      }
-
-      // === SCISSOR CUTTING DETECTION ===
-      // Check if the ball passed through any cutting region
-      let splitOccurred = false;
-
-      for (const region of cuttingRegions) {
-        // Check if the ball's impact point or trajectory passed through the cutting region
-        // We check both the impact point and a small offset to catch fast-moving balls
-
-        // 1. Check impact point
-        if (isInCuttingRegion(
-          impactX, impactY,
-          region.bx, region.by,
-          region.innerAngle, region.outerAngle,
-          region.bladeLength, region.bladeThickness
-        )) {
-          // Ball hit the cutting region - split it!
-          splitOccurred = true;
-          break;
-        }
-
-        // 2. Check a point slightly ahead of the ball to catch fast-moving balls
-        // that might pass through the cutting region between frames
-        const futureX = impactX + ball.vx * dt * simSpeed * 2;
-        const futureY = impactY + ball.vy * dt * simSpeed * 2;
-        if (isInCuttingRegion(
-          futureX, futureY,
-          region.bx, region.by,
-          region.innerAngle, region.outerAngle,
-          region.bladeLength, region.bladeThickness
-        )) {
-          splitOccurred = true;
-          break;
-        }
-      }
-
-      if (splitOccurred) {
-        // Split the ball into two with slightly different trajectories
-        // Compute incoming speed before modifying velocity
-        const incomingSpeed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
-
-        // Inward normal at the split point (pointing toward center)
-        const inwardX = -nx;
-        const inwardY = -ny;
-        // Tangential direction (perpendicular to normal)
-        const tx = -ny;
-        const ty = nx;
-
-        // Randomized rebound direction with strong inward component
-        const randomAngle = (Math.random() * 2 - 1) * (Math.PI / 4); // -45° to +45° from inward direction
-        const reboundSpeed = incomingSpeed * (0.8 + Math.random() * 0.4); // 80-120% variation
-        const radialFactor = Math.cos(randomAngle);
-        const tangentialFactor = Math.sin(randomAngle);
-
-        // Original ball gets the randomized rebound
-        ball.vx = inwardX * reboundSpeed * radialFactor + tx * reboundSpeed * tangentialFactor;
-        ball.vy = inwardY * reboundSpeed * radialFactor + ty * reboundSpeed * tangentialFactor;
-
-        // Strong positional correction inward
-        const safeRadius = Math.max(0, B - 12);
-        ball.x = nx * safeRadius;
-        ball.y = ny * safeRadius;
-
-        // Create two split children with small angular variations
-        const splitAngle = 0.08; // ~4.6° individual variation
-        for (const side of [-1, 1]) {
-          const angle = randomAngle + side * splitAngle;
-          const radial = reboundSpeed * Math.cos(angle);
-          const tangent = reboundSpeed * Math.sin(angle);
-          const spawnRadius = Math.max(0, B - 12);
-          const tangentOffset = side * 2.5;
-
-          next.push({
-            x: nx * spawnRadius + tx * tangentOffset,
-            y: ny * spawnRadius + ty * tangentOffset,
-            vx: inwardX * radial + tx * tangent,
-            vy: inwardY * radial + ty * tangent,
-            color: ball.color,
-            escaped: false,
-            escapeTime: 0,
-          });
-        }
-
-        // Play sound and haptic
-        if (s.soundEnabled) playSound('metallicTap');
-        haptic('light');
-
-        // Skip adding the original ball to next - it's been split
-        // Continue to next ball
-        continue;
-      }
-
-      // Compute incoming speed before modifying velocity (for non-split case)
-      const incomingSpeed = Math.hypot(ball.vx, ball.vy) || s.ballSpeed;
-
-      // Inward normal (points toward center from collision point)
-      const inwardX = -nx;
-      const inwardY = -ny;
-      // Tangential direction (perpendicular to normal)
-      const tx = -ny;
-      const ty = nx;
-
-      // Randomized redirect: redirect ball away from wall with strong inward component
-      const randomAngle = (Math.random() * 2 - 1) * (Math.PI / 4); // -45° to +45° from inward direction
-      const reboundSpeed = incomingSpeed * (0.8 + Math.random() * 0.4);
-      const tangentialFactor = Math.sin(randomAngle);
-      const radialFactor = Math.cos(randomAngle);
-      ball.vx = inwardX * reboundSpeed * radialFactor + tx * reboundSpeed * tangentialFactor;
-      ball.vy = inwardY * reboundSpeed * radialFactor + ty * reboundSpeed * tangentialFactor;
-
-      // Strong positional correction inward
-      const safeRadius = Math.max(0, B - 12);
-      ball.x = nx * safeRadius;
-      ball.y = ny * safeRadius;
-
-      if (s.soundEnabled) playSound('metallicTap');
-
-      const activeQueued = next.reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
-      const ballIndex = balls.indexOf(ball);
-      const activeRemaining = balls
-        .slice(ballIndex + 1)
-        .reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
-
-      if (activeQueued + activeRemaining + 2 <= MAX_BALLS) {
-        // Keep the split effect, but use only a tiny fan around the direct
-        // inward path. Both children retain at least 98% inward radial speed.
-        const tx = -ny;
-        const ty = nx;
-        const splitAngle = 0.08;
-        for (const side of [-1, 1]) {
-          const angle = side * splitAngle;
-          const radial = reboundSpeed * Math.cos(angle);
-          const tangent = reboundSpeed * Math.sin(angle);
-          const spawnRadius = Math.max(0, B - 12);
-          const tangentOffset = side * 2.5;
-
-          next.push({
-            x: nx * spawnRadius + tx * tangentOffset,
-            y: ny * spawnRadius + ty * tangentOffset,
-            vx: inwardX * radial + tx * tangent,
-            vy: inwardY * radial + ty * tangent,
-            color: ball.color,
-            escaped: false,
-            escapeTime: 0,
-          });
-        }
       } else {
-        // At the population cap, keep the original ball on the direct path.
+        const radialVelocity = ball.vx * nx + ball.vy * ny;
+        if (radialVelocity > 0) {
+          ball.vx -= 2 * radialVelocity * nx;
+          ball.vy -= 2 * radialVelocity * ny;
+        }
+        // Keep the ball safely inside after contact; do not create children.
+        ball.x = nx * (boundary - 1.5);
+        ball.y = ny * (boundary - 1.5);
+        if (s.soundEnabled) playSound('metallicTap');
         next.push(ball);
       }
     }
@@ -583,70 +368,73 @@ export function ScissorSplitScreen({
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
-
     const dpr = window.devicePixelRatio || 1;
     const rect = container.getBoundingClientRect();
     const w = rect.width;
     const h = rect.height;
     if (w <= 0 || h <= 0) return;
-
-    // Resize the backing store only when the element size changes.
     const pixelWidth = Math.round(w * dpr);
     const pixelHeight = Math.round(h * dpr);
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
       canvas.width = pixelWidth;
       canvas.height = pixelHeight;
     }
-
-    const ctx2 = canvas.getContext('2d');
-    if (!ctx2) return;
-    ctx2.setTransform(dpr, 0, 0, dpr, 0, 0);
-
+    const c = canvas.getContext('2d');
+    if (!c) return;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
     const cx = w / 2;
     const cy = h / 2;
-
-    // Fill most of the available short dimension while leaving a safe margin.
     const ringRadius = Math.min(w, h) * 0.38;
     const s = settingsRef.current;
+    c.fillStyle = '#0a0e1a';
+    c.fillRect(0, 0, w, h);
+    const glow = c.createRadialGradient(cx, cy, 0, cx, cy, ringRadius * 1.5);
+    glow.addColorStop(0, 'rgba(139,92,246,0.08)');
+    glow.addColorStop(1, 'rgba(10,14,26,0)');
+    c.fillStyle = glow;
+    c.fillRect(0, 0, w, h);
 
-    // Dark background
-    ctx2.fillStyle = '#0a0e1a';
-    ctx2.fillRect(0, 0, w, h);
-
-    const grad = ctx2.createRadialGradient(cx, cy, 0, cx, cy, ringRadius * 1.5);
-    grad.addColorStop(0, 'rgba(139, 92, 246, 0.08)');
-    grad.addColorStop(1, 'rgba(10, 14, 26, 0)');
-    ctx2.fillStyle = grad;
-    ctx2.fillRect(0, 0, w, h);
-
-    const gapSize = s.gapSize;
+    // Outer ring and rotating escape opening. Wall contact itself never cuts.
+    const gap = s.gapSize;
     const gapCenter = ringAngleRef.current;
-    const startAngle = gapCenter + gapSize / 2;
-    const endAngle = gapCenter + Math.PI * 2 - gapSize / 2;
+    c.strokeStyle = '#8b5cf6';
+    c.lineWidth = 3.6;
+    c.beginPath();
+    c.arc(cx, cy, ringRadius, gapCenter + gap / 2, gapCenter + Math.PI * 2 - gap / 2);
+    c.stroke();
 
-    ctx2.strokeStyle = '#8b5cf6';
-    ctx2.lineWidth = 3.63;
-    ctx2.beginPath();
-    ctx2.arc(cx, cy, ringRadius, startAngle, endAngle);
-    ctx2.stroke();
-
-    // Gap is genuinely transparent - nothing drawn, background shows through
-
-    // Draw ball count counter below ring, with spacing so it does not overlap the ring
-    const activeBallCount = ballsRef.current.filter((b) => !b.escaped).length;
-    ctx2.fillStyle = '#e2e8f0';
-    ctx2.font = 'bold 14px system-ui, -apple-system, sans-serif';
-    ctx2.textAlign = 'center';
-    ctx2.textBaseline = 'middle';
-    const counterY = Math.min(cy + ringRadius + 18, h - 10);
-    ctx2.fillText(`${activeBallCount}`, cx, counterY);
+    // Draw counter-rotating blades at the centre, matching the reference video.
+    c.save();
+    c.translate(cx, cy);
+    const bladeLength = Math.min(s.bladeLength, ringRadius * 0.88);
+    const blades = getBladeSegments(scissorAngleRef.current, s.bladeCount, bladeLength);
+    for (const blade of blades) drawMetalBlade(c, blade, s.bladeThickness);
+    // Central pivot cap over the crossing blades.
+    const hub = c.createRadialGradient(-3, -3, 1, 0, 0, Math.max(9, s.bladeThickness * 0.9));
+    hub.addColorStop(0, '#f8fafc');
+    hub.addColorStop(0.35, '#aeb9ce');
+    hub.addColorStop(0.75, '#59657d');
+    hub.addColorStop(1, '#252d40');
+    c.fillStyle = hub;
+    c.beginPath(); c.arc(0, 0, Math.max(7, s.bladeThickness * 0.62), 0, Math.PI * 2); c.fill();
+    c.strokeStyle = 'rgba(255,255,255,0.65)'; c.lineWidth = 1.2;
+    c.beginPath(); c.arc(0, 0, Math.max(3, s.bladeThickness * 0.22), 0, Math.PI * 2); c.stroke();
+    c.restore();
 
     for (const ball of ballsRef.current) {
-      ctx2.fillStyle = ball.color;
-      ctx2.beginPath();
-      ctx2.arc(cx + ball.x, cy + ball.y, BALL_RADIUS, 0, Math.PI * 2);
-      ctx2.fill();
+      if (ball.escaped) continue;
+      c.fillStyle = ball.color;
+      c.shadowColor = ball.color;
+      c.shadowBlur = 7;
+      c.beginPath(); c.arc(cx + ball.x, cy + ball.y, BALL_RADIUS, 0, Math.PI * 2); c.fill();
+      c.shadowBlur = 0;
     }
+
+    const activeBallCount = ballsRef.current.filter((b) => !b.escaped).length;
+    c.fillStyle = '#e2e8f0';
+    c.font = 'bold 14px system-ui, -apple-system, sans-serif';
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(`${activeBallCount}`, cx, Math.min(cy + ringRadius + 18, h - 10));
   }, []);
 
   const loop = useCallback((timestamp: number) => {
@@ -776,7 +564,7 @@ export function ScissorSplitScreen({
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <label className="text-xs text-slate-400">Blade Count</label>
+              <label className="text-xs text-slate-400">Blade Count (scissor pairs)</label>
               <span className="text-xs font-bold text-white">{settings.bladeCount}</span>
             </div>
             <div className="flex items-center gap-2">
@@ -785,14 +573,14 @@ export function ScissorSplitScreen({
                 aria-label="Decrease blade count">
                 −
               </button>
-              <span className="text-xs font-bold text-slate-400">({(settings.bladeCount - 1) * 2} blades)</span>
-              <button onClick={() => handleSettingChange('bladeCount', settings.bladeCount + 1)}
+              <span className="text-xs font-bold text-slate-400">({settings.bladeCount * 2} blades)</span>
+              <button onClick={() => handleSettingChange('bladeCount', Math.min(12, settings.bladeCount + 1))}
                 className="rounded-xl bg-navy px-2 py-1.5 text-xs font-bold text-white active:scale-95"
                 aria-label="Increase blade count">
                 +
               </button>
             </div>
-            <p className="mt-1 text-xs text-slate-400">Each scissor has 2 blades. More blades = more cutting regions.</p>
+            <p className="mt-1 text-xs text-slate-400">Each pair has two blades rotating in opposite directions.</p>
           </div>
 
           <div className="space-y-2">
