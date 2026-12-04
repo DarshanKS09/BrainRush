@@ -226,25 +226,46 @@ export function ScissorSplitScreen({
       const endX = prevX + dx;
       const endY = prevY + dy;
 
-      // Swept blade collision: sample the ball path and the blade rotation
-      // through the frame, so fast balls cannot tunnel through a blade.
+      // A ball is cut ONLY when it is simultaneously contacted by BOTH
+      // blades of the same scissor pair. Touching one blade is not a cut.
+      // Sample both the ball path and blade rotation to avoid tunnelling.
       let cutAt: { x: number; y: number; bladeAngle: number } | null = null;
       const travel = Math.hypot(dx, dy);
-      const samples = Math.max(3, Math.min(12, Math.ceil(travel / Math.max(3, ballRadius))));
+      const samples = Math.max(4, Math.min(24, Math.ceil(travel / Math.max(2, ballRadius * 0.5))));
+      const contactLimit = ballRadius + bladeHalfWidth;
+      const hubClearance = Math.max(10, s.bladeThickness * 0.9) + ballRadius * 0.35;
       for (let sample = 1; sample <= samples && !cutAt && ball.cutCooldown <= 0; sample++) {
         const t = sample / samples;
         const px = prevX + dx * t;
         const py = prevY + dy * t;
         const frameAngle = scissorStart + scissorOmega * simDt * t;
         const blades = getBladeSegments(frameAngle, s.bladeCount, bladeLength);
-        for (const blade of blades) {
-          const hit = distanceToSegment(px, py, blade.ax, blade.ay, blade.bx, blade.by);
-          if (hit.distance <= ballRadius + bladeHalfWidth) {
-            // Ignore the tiny pivot hub; it is a joint, not a cutting edge.
-            if (Math.hypot(hit.x, hit.y) < Math.max(10, s.bladeThickness * 0.9)) continue;
-            cutAt = { x: px, y: py, bladeAngle: blade.angle };
-            break;
-          }
+
+        // getBladeSegments returns two consecutive blades for each pair.
+        for (let pair = 0; pair < blades.length; pair += 2) {
+          const bladeA = blades[pair];
+          const bladeB = blades[pair + 1];
+          if (!bladeA || !bladeB) continue;
+
+          const hitA = distanceToSegment(px, py, bladeA.ax, bladeA.ay, bladeA.bx, bladeA.by);
+          if (hitA.distance > contactLimit) continue;
+
+          const hitB = distanceToSegment(px, py, bladeB.ax, bladeB.ay, bladeB.bx, bladeB.by);
+          if (hitB.distance > contactLimit) continue;
+
+          // Both blades must touch the same ball at the same sampled instant.
+          // Ignore the central pivot: it is a joint, not a cutting edge.
+          const contactRadius = Math.hypot(px, py);
+          if (contactRadius < hubClearance) continue;
+
+          // Require the ball to be in the shared cutting zone, not merely
+          // touching two unrelated blades from different scissor pairs.
+          const avgAngle = Math.atan2(
+            Math.sin(bladeA.angle) + Math.sin(bladeB.angle),
+            Math.cos(bladeA.angle) + Math.cos(bladeB.angle),
+          );
+          cutAt = { x: px, y: py, bladeAngle: avgAngle };
+          break;
         }
       }
 
