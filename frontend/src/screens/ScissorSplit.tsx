@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WebAppContext } from '../telegram';
 import { haptic } from '../telegram';
-import { playSound, useAudioScope, unlockAudio, setMuted } from '../audio';
+import { useAudioScope, unlockAudio, setMuted } from '../audio';
 
 type Phase = 'idle' | 'running';
 
@@ -132,6 +132,51 @@ export function ScissorSplitScreen({
   const phaseRef = useRef<Phase>('idle');
   const settingsRef = useRef<ScissorSplitSettings>(DEFAULT_SETTINGS);
   const lastTimeRef = useRef(0);
+  const audioContextRef = useRef<AudioContext | null>(null);
+
+  // Generate the game effects directly with Web Audio; no downloaded audio files are needed.
+  const ensureSoundAudio = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const AudioContextClass = window.AudioContext;
+    if (!AudioContextClass) return;
+    if (!audioContextRef.current) audioContextRef.current = new AudioContextClass();
+    if (audioContextRef.current.state === 'suspended') {
+      void audioContextRef.current.resume().catch(() => undefined);
+    }
+  }, []);
+
+  const playGameSound = useCallback((kind: 'start' | 'bounce' | 'split') => {
+    if (!settingsRef.current.soundEnabled) return;
+    const audio = audioContextRef.current;
+    if (!audio || audio.state !== 'running') return;
+
+    const now = audio.currentTime;
+    const makeTone = (frequency: number, endFrequency: number, duration: number, type: OscillatorType, volume: number, offset = 0) => {
+      const oscillator = audio.createOscillator();
+      const gain = audio.createGain();
+      oscillator.type = type;
+      oscillator.frequency.setValueAtTime(frequency, now + offset);
+      oscillator.frequency.exponentialRampToValueAtTime(Math.max(30, endFrequency), now + offset + duration);
+      gain.gain.setValueAtTime(0.0001, now + offset);
+      gain.gain.exponentialRampToValueAtTime(volume, now + offset + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + duration);
+      oscillator.connect(gain);
+      gain.connect(audio.destination);
+      oscillator.start(now + offset);
+      oscillator.stop(now + offset + duration + 0.015);
+    };
+
+    if (kind === 'split') {
+      // A sharp two-part metallic snip.
+      makeTone(1150, 360, 0.085, 'square', 0.12);
+      makeTone(760, 180, 0.12, 'triangle', 0.10, 0.035);
+    } else if (kind === 'start') {
+      makeTone(420, 760, 0.12, 'sine', 0.08);
+    } else {
+      // Short, soft tick for each physical impact.
+      makeTone(520, 190, 0.055, 'triangle', 0.075);
+    }
+  }, []);
 
   const [phase, setPhase] = useState<Phase>('idle');
   const [settings, setSettings] = useState<ScissorSplitSettings>(DEFAULT_SETTINGS);
@@ -184,8 +229,9 @@ export function ScissorSplitScreen({
     setBallCountLive(1);
     setPhase('running');
     haptic('light');
-    if (s.soundEnabled) playSound('start');
-  }, []);
+    ensureSoundAudio();
+    playGameSound('start');
+  }, [ensureSoundAudio, playGameSound]);
 
   const reset = useCallback(() => {
     stopToIdle();
@@ -324,7 +370,7 @@ export function ScissorSplitScreen({
             trapTime: 0,
           });
         }
-        if (s.soundEnabled) playSound('metallicTap');
+        playGameSound('split');
         haptic('light');
         continue;
       }
@@ -424,7 +470,7 @@ export function ScissorSplitScreen({
           }
         }
         next.push(ball);
-        if (s.soundEnabled) playSound('metallicTap');
+        playGameSound('bounce');
         continue;
       }
 
@@ -466,13 +512,13 @@ export function ScissorSplitScreen({
       }
       ball.x = nx * (boundary - 1.5);
       ball.y = ny * (boundary - 1.5);
-      if (s.soundEnabled) playSound('metallicTap');
+      playGameSound('bounce');
       next.push(ball);
     }
 
     ballsRef.current = next;
     setBallCountLive(next.length);
-  }, []);
+  }, [playGameSound]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -588,6 +634,7 @@ export function ScissorSplitScreen({
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     unlockAudio();
+    ensureSoundAudio();
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
