@@ -134,47 +134,96 @@ export function ScissorSplitScreen({
   const lastTimeRef = useRef(0);
   const audioContextRef = useRef<AudioContext | null>(null);
 
-  // Generate the game effects directly with Web Audio; no downloaded audio files are needed.
-  const ensureSoundAudio = useCallback(() => {
-    if (typeof window === 'undefined') return;
+  // Create one persistent audio context. Resume it after user interaction and
+  // recover automatically if the browser suspends it after tab inactivity.
+  const ensureSoundAudio = useCallback(async (): Promise<AudioContext | null> => {
+    if (typeof window === 'undefined') return null;
     const AudioContextClass = window.AudioContext;
-    if (!AudioContextClass) return;
-    if (!audioContextRef.current) audioContextRef.current = new AudioContextClass();
-    if (audioContextRef.current.state === 'suspended') {
-      void audioContextRef.current.resume().catch(() => undefined);
+    if (!AudioContextClass) return null;
+    try {
+      if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
+        audioContextRef.current = new AudioContextClass();
+      }
+      const audio = audioContextRef.current;
+      if (audio.state !== 'running') await audio.resume();
+      return audio.state === 'running' ? audio : null;
+    } catch {
+      return null;
     }
   }, []);
 
+  const lastBounceSoundRef = useRef(0);
   const playGameSound = useCallback((kind: 'start' | 'bounce' | 'split') => {
     if (!settingsRef.current.soundEnabled) return;
     const audio = audioContextRef.current;
-    if (!audio || audio.state !== 'running') return;
+    if (!audio || audio.state !== 'running') {
+      // Do not create/resume audio from the animation loop; the context is
+      // unlocked by the start/pointer gesture and retried on the next gesture.
+      return;
+    }
 
     const now = audio.currentTime;
-    const makeTone = (frequency: number, endFrequency: number, duration: number, type: OscillatorType, volume: number, offset = 0) => {
-      const oscillator = audio.createOscillator();
+    // Many balls can hit in the same frame. Throttle only impact sounds so
+    // the browser does not accumulate thousands of simultaneous nodes.
+    if (kind === 'bounce') {
+      if (now - lastBounceSoundRef.current < 0.035) return;
+      lastBounceSoundRef.current = now;
+    }
+
+    const makeMetalPing = (frequency: number, gainValue: number, decay: number, offset = 0) => {
+      const osc = audio.createOscillator();
       const gain = audio.createGain();
-      oscillator.type = type;
-      oscillator.frequency.setValueAtTime(frequency, now + offset);
-      oscillator.frequency.exponentialRampToValueAtTime(Math.max(30, endFrequency), now + offset + duration);
+      const filter = audio.createBiquadFilter();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(frequency, now + offset);
+      filter.type = 'highpass';
+      filter.frequency.setValueAtTime(700, now + offset);
       gain.gain.setValueAtTime(0.0001, now + offset);
-      gain.gain.exponentialRampToValueAtTime(volume, now + offset + 0.006);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + duration);
-      oscillator.connect(gain);
+      gain.gain.exponentialRampToValueAtTime(gainValue, now + offset + 0.002);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + decay);
+      osc.connect(filter);
+      filter.connect(gain);
       gain.connect(audio.destination);
-      oscillator.start(now + offset);
-      oscillator.stop(now + offset + duration + 0.015);
+      osc.start(now + offset);
+      osc.stop(now + offset + decay + 0.01);
+    };
+
+    const makeMetalClack = (level: number) => {
+      // A very short filtered noise transient gives the impact a hard metal
+      // attack; inharmonic partials provide a bright metallic ring, not a buzz.
+      const length = Math.max(1, Math.floor(audio.sampleRate * 0.028));
+      const buffer = audio.createBuffer(1, length, audio.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        const envelope = Math.pow(1 - i / length, 5);
+        data[i] = (Math.random() * 2 - 1) * envelope;
+      }
+      const source = audio.createBufferSource();
+      const filter = audio.createBiquadFilter();
+      const gain = audio.createGain();
+      source.buffer = buffer;
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(2600, now);
+      filter.Q.setValueAtTime(0.9, now);
+      gain.gain.setValueAtTime(level, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.025);
+      source.connect(filter);
+      filter.connect(gain);
+      gain.connect(audio.destination);
+      source.start(now);
+      source.stop(now + 0.03);
     };
 
     if (kind === 'split') {
-      // A sharp two-part metallic snip.
-      makeTone(1150, 360, 0.085, 'square', 0.12);
-      makeTone(760, 180, 0.12, 'triangle', 0.10, 0.035);
+      makeMetalClack(0.16);
+      makeMetalPing(1850, 0.10, 0.11);
+      makeMetalPing(2780, 0.055, 0.075, 0.018);
     } else if (kind === 'start') {
-      makeTone(420, 760, 0.12, 'sine', 0.08);
+      makeMetalPing(980, 0.045, 0.10);
     } else {
-      // Short, soft tick for each physical impact.
-      makeTone(520, 190, 0.055, 'triangle', 0.075);
+      makeMetalClack(0.12);
+      makeMetalPing(2150, 0.075, 0.085, 0.002);
+      makeMetalPing(3270, 0.035, 0.055, 0.006);
     }
   }, []);
 
@@ -229,8 +278,7 @@ export function ScissorSplitScreen({
     setBallCountLive(1);
     setPhase('running');
     haptic('light');
-    ensureSoundAudio();
-    playGameSound('start');
+    void ensureSoundAudio().then(() => playGameSound('start'));
   }, [ensureSoundAudio, playGameSound]);
 
   const reset = useCallback(() => {
@@ -405,27 +453,20 @@ export function ScissorSplitScreen({
         nx /= normalLength;
         ny /= normalLength;
 
-        // Treat the blade as a solid obstacle. Reflect the ball in the blade's
-        // reference frame, but do NOT add the blade's velocity back afterward:
-        // that tangential transfer is what made balls ride along the blade.
-        const bladeVx = -blade.omega * hitY;
-        const bladeVy = blade.omega * hitX;
-        let relativeVx = ball.vx - bladeVx;
-        let relativeVy = ball.vy - bladeVy;
-        const normalVelocity = relativeVx * nx + relativeVy * ny;
-        if (normalVelocity < 0) {
-          relativeVx -= 2 * normalVelocity * nx;
-          relativeVy -= 2 * normalVelocity * ny;
+        // Treat the blade as a hard, non-sticky obstacle. Reflect only the
+        // ball's incoming normal velocity in world space; never inherit blade
+        // tangential motion, which made the blade appear to carry the ball.
+        const incomingNormal = ball.vx * nx + ball.vy * ny;
+        if (incomingNormal < 0) {
+          ball.vx -= 2 * incomingNormal * nx;
+          ball.vy -= 2 * incomingNormal * ny;
         }
-        ball.vx = relativeVx;
-        ball.vy = relativeVy;
-
-        // Rebound at the configured ball speed, independent of blade motion.
-        // Ensure the result points away from the contacted blade surface.
-        let reboundNormal = ball.vx * nx + ball.vy * ny;
-        if (reboundNormal < 0) {
-          ball.vx -= 2 * reboundNormal * nx;
-          ball.vy -= 2 * reboundNormal * ny;
+        // Guarantee a visible outward rebound even for a near-tangential hit.
+        const outwardNormal = ball.vx * nx + ball.vy * ny;
+        if (outwardNormal < s.ballSpeed * 0.22) {
+          const correction = s.ballSpeed * 0.22 - outwardNormal;
+          ball.vx += nx * correction;
+          ball.vy += ny * correction;
         }
         const reboundSpeed = Math.hypot(ball.vx, ball.vy);
         if (reboundSpeed > 1e-8) {
@@ -437,8 +478,8 @@ export function ScissorSplitScreen({
         }
 
         // Separate the ball from the blade surface so it cannot remain embedded.
-        ball.x = hitX + nx * (contactLimit + 1.25);
-        ball.y = hitY + ny * (contactLimit + 1.25);
+        ball.x = hitX + nx * (contactLimit + 3.5);
+        ball.y = hitY + ny * (contactLimit + 3.5);
         const bladeSafeRadius = Math.max(0, boundary - 1.5);
         const bladePosDist = Math.hypot(ball.x, ball.y);
         if (bladePosDist > bladeSafeRadius && bladePosDist > 0) {
@@ -634,7 +675,7 @@ export function ScissorSplitScreen({
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     unlockAudio();
-    ensureSoundAudio();
+    void ensureSoundAudio();
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
