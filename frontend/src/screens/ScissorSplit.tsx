@@ -11,15 +11,13 @@ type Ball = {
   vx: number;
   vy: number;
   color: string;
-  escaped: boolean;
-  escapeTime: number;
+  cutCooldown: number;
 };
 
 type ScissorSplitSettings = {
   ballSpeed: number;
   ringRotationSpeed: number;
   ringRotationDirection: 1 | -1;
-  gapSize: number; // radians - size of the escape gap in the ring
   ballColor: string;
   soundEnabled: boolean;
   bladeCount: number; // number of scissor units
@@ -31,7 +29,6 @@ const DEFAULT_SETTINGS: ScissorSplitSettings = {
   ballSpeed: 200,
   ringRotationSpeed: 1.0,
   ringRotationDirection: 1,
-  gapSize: 0.4, // radians - escape gap
   ballColor: '#22d3ee',
   soundEnabled: true,
   bladeCount: 1,
@@ -43,24 +40,12 @@ const DEFAULT_SETTINGS: ScissorSplitSettings = {
 const COLOR_PRESETS = ['#22d3ee', '#8b5cf6', '#e879f9', '#fbbf24', '#34d399', '#f87171', '#ffffff', '#f472b6'];
 const BALL_RADIUS = 6;
 const MAX_BALLS = 5000;
-const ESCAPE_EFFECT_MS = 600;
+const CUT_COOLDOWN_SECONDS = 0.28;
 
 // ---------- Utility functions ----------
 
-function normAngle(a: number): number {
-  let r = a % (Math.PI * 2);
-  if (r < 0) r += Math.PI * 2;
-  return r;
-}
-
-function angularDist(a: number, b: number): number {
-  let d = Math.abs(normAngle(a) - normAngle(b));
-  if (d > Math.PI) d = Math.PI * 2 - d;
-  return d;
-}
-
 function makeIdleBall(color: string): Ball {
-  return { x: 0, y: 0, vx: 0, vy: 0, color, escaped: false, escapeTime: 0 };
+  return { x: 0, y: 0, vx: 0, vy: 0, color, cutCooldown: 0 };
 }
 
 // ---------- Counter-rotating scissor geometry ----------
@@ -143,12 +128,10 @@ export function ScissorSplitScreen({
   const phaseRef = useRef<Phase>('idle');
   const settingsRef = useRef<ScissorSplitSettings>(DEFAULT_SETTINGS);
   const lastTimeRef = useRef(0);
-  const escapedCountRef = useRef(0);
 
   const [phase, setPhase] = useState<Phase>('idle');
   const [settings, setSettings] = useState<ScissorSplitSettings>(DEFAULT_SETTINGS);
   const [showSettings, setShowSettings] = useState(true);
-  const [escapedCount, setEscapedCount] = useState(0);
   const [ballCountLive, setBallCountLive] = useState(1);
 
   useEffect(() => {
@@ -172,8 +155,6 @@ export function ScissorSplitScreen({
     ballsRef.current = [makeIdleBall(s.ballColor)];
     ringAngleRef.current = 0;
     scissorAngleRef.current = 0;
-    escapedCountRef.current = 0;
-    setEscapedCount(0);
     setBallCountLive(1);
     setPhase('idle');
     haptic('light');
@@ -190,14 +171,11 @@ export function ScissorSplitScreen({
         vx: Math.cos(dir) * speed,
         vy: Math.sin(dir) * speed,
         color: s.ballColor,
-        escaped: false,
-        escapeTime: 0,
+        cutCooldown: 0,
       },
     ];
     ringAngleRef.current = 0;
     scissorAngleRef.current = 0;
-    escapedCountRef.current = 0;
-    setEscapedCount(0);
     setBallCountLive(1);
     setPhase('running');
     haptic('light');
@@ -221,7 +199,6 @@ export function ScissorSplitScreen({
     const ringRadius = Math.min(cw, ch) * 0.38;
     const boundary = ringRadius - BALL_RADIUS;
     const simDt = Math.min(dt, 0.05);
-    const ringStart = ringAngleRef.current;
     const ringOmega = s.ringRotationSpeed * s.ringRotationDirection;
     ringAngleRef.current += ringOmega * simDt;
 
@@ -234,16 +211,9 @@ export function ScissorSplitScreen({
     const bladeHalfWidth = Math.max(3, s.bladeThickness * 0.5);
 
     const next: Ball[] = [];
-    let anyEscaped = false;
-    const now = performance.now();
 
     for (const ball of balls) {
-      if (ball.escaped) {
-        ball.x += ball.vx * simDt;
-        ball.y += ball.vy * simDt;
-        if (now - ball.escapeTime < ESCAPE_EFFECT_MS) next.push(ball);
-        continue;
-      }
+      ball.cutCooldown = Math.max(0, ball.cutCooldown - simDt);
 
       const prevX = ball.x;
       const prevY = ball.y;
@@ -257,7 +227,7 @@ export function ScissorSplitScreen({
       let cutAt: { x: number; y: number; bladeAngle: number } | null = null;
       const travel = Math.hypot(dx, dy);
       const samples = Math.max(3, Math.min(12, Math.ceil(travel / Math.max(3, BALL_RADIUS))));
-      for (let sample = 1; sample <= samples && !cutAt; sample++) {
+      for (let sample = 1; sample <= samples && !cutAt && ball.cutCooldown <= 0; sample++) {
         const t = sample / samples;
         const px = prevX + dx * t;
         const py = prevY + dy * t;
@@ -289,7 +259,7 @@ export function ScissorSplitScreen({
           next.push({
             x: cutAt.x + Math.cos(a) * spawnOffset,
             y: cutAt.y + Math.sin(a) * spawnOffset,
-            vx, vy, color: ball.color, escaped: false, escapeTime: 0,
+            vx, vy, color: ball.color, cutCooldown: CUT_COOLDOWN_SECONDS,
           });
         }
         if (s.soundEnabled) playSound('metallicTap');
@@ -297,7 +267,7 @@ export function ScissorSplitScreen({
         continue;
       }
 
-      // Outer-ring collision is ONLY a bounce/escape event. It never splits.
+      // Outer-ring collision is bounce-only. It never splits or escapes.
       const a = dx * dx + dy * dy;
       const qb = 2 * (prevX * dx + prevY * dy);
       const qc = prevX * prevX + prevY * prevY - boundary * boundary;
@@ -327,41 +297,21 @@ export function ScissorSplitScreen({
       const impactDist = Math.hypot(impactX, impactY) || 1;
       const nx = impactX / impactDist;
       const ny = impactY / impactDist;
-      const impactAngle = Math.atan2(impactY, impactX);
-      const gapCenter = ringStart + ringOmega * simDt * impactT;
-      const inGap = angularDist(impactAngle, gapCenter) < s.gapSize / 2;
-
-      if (inGap && ball.vx * nx + ball.vy * ny > 0) {
-        ball.x = endX;
-        ball.y = endY;
-        if (Math.hypot(ball.x, ball.y) > ringRadius + BALL_RADIUS) {
-          ball.escaped = true;
-          ball.escapeTime = now;
-          escapedCountRef.current++;
-          anyEscaped = true;
-        }
-        next.push(ball);
-      } else {
-        const radialVelocity = ball.vx * nx + ball.vy * ny;
-        if (radialVelocity > 0) {
-          ball.vx -= 2 * radialVelocity * nx;
-          ball.vy -= 2 * radialVelocity * ny;
-        }
-        // Keep the ball safely inside after contact; do not create children.
-        ball.x = nx * (boundary - 1.5);
-        ball.y = ny * (boundary - 1.5);
-        if (s.soundEnabled) playSound('metallicTap');
-        next.push(ball);
+      // The ring is completely closed: every outer-wall contact is a bounce.
+      // Wall collisions NEVER split, duplicate, or remove a ball.
+      const radialVelocity = ball.vx * nx + ball.vy * ny;
+      if (radialVelocity > 0) {
+        ball.vx -= 2 * radialVelocity * nx;
+        ball.vy -= 2 * radialVelocity * ny;
       }
+      ball.x = nx * (boundary - 1.5);
+      ball.y = ny * (boundary - 1.5);
+      if (s.soundEnabled) playSound('metallicTap');
+      next.push(ball);
     }
 
     ballsRef.current = next;
-    setBallCountLive(next.filter((b) => !b.escaped).length);
-    if (anyEscaped) {
-      haptic('success');
-      if (s.soundEnabled) playSound('win');
-    }
-    setEscapedCount(escapedCountRef.current);
+    setBallCountLive(next.length);
   }, []);
 
   const draw = useCallback(() => {
@@ -394,13 +344,11 @@ export function ScissorSplitScreen({
     c.fillStyle = glow;
     c.fillRect(0, 0, w, h);
 
-    // Outer ring and rotating escape opening. Wall contact itself never cuts.
-    const gap = s.gapSize;
-    const gapCenter = ringAngleRef.current;
+    // Fully closed outer ring: every wall contact bounces the ball inward.
     c.strokeStyle = '#8b5cf6';
     c.lineWidth = 3.6;
     c.beginPath();
-    c.arc(cx, cy, ringRadius, gapCenter + gap / 2, gapCenter + Math.PI * 2 - gap / 2);
+    c.arc(cx, cy, ringRadius, 0, Math.PI * 2);
     c.stroke();
 
     // Draw counter-rotating blades at the centre, matching the reference video.
@@ -422,7 +370,6 @@ export function ScissorSplitScreen({
     c.restore();
 
     for (const ball of ballsRef.current) {
-      if (ball.escaped) continue;
       c.fillStyle = ball.color;
       c.shadowColor = ball.color;
       c.shadowBlur = 7;
@@ -430,7 +377,7 @@ export function ScissorSplitScreen({
       c.shadowBlur = 0;
     }
 
-    const activeBallCount = ballsRef.current.filter((b) => !b.escaped).length;
+    const activeBallCount = ballsRef.current.length;
     c.fillStyle = '#e2e8f0';
     c.font = 'bold 14px system-ui, -apple-system, sans-serif';
     c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -521,7 +468,7 @@ export function ScissorSplitScreen({
         <div className="max-h-[42%] min-h-0 shrink-0 overflow-y-auto rounded-3xl bg-panel p-4 shadow-card space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400">Balls</span>
-            <span className="text-sm font-bold text-neon-cyan">{ballCountLive} | escaped {escapedCount}</span>
+            <span className="text-sm font-bold text-neon-cyan">{ballCountLive}</span>
           </div>
 
           <div className="space-y-2">
@@ -550,16 +497,6 @@ export function ScissorSplitScreen({
               className="rounded-xl bg-navy px-3 py-1.5 text-xs font-bold text-white active:scale-95">
               {settings.ringRotationDirection === 1 ? '↻ Clockwise' : '↺ Counter'}
             </button>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs text-slate-400">Gap size</label>
-              <span className="text-xs font-bold text-white">{(settings.gapSize * 57.3).toFixed(0)}°</span>
-            </div>
-            <input type="range" min="0.2" max="1.0" step="0.05" value={settings.gapSize}
-              onChange={(e) => handleSettingChange('gapSize', parseFloat(e.target.value))}
-              className="w-full" />
           </div>
 
           <div className="space-y-2">
