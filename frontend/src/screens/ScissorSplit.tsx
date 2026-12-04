@@ -331,11 +331,15 @@ export function ScissorSplitScreen({
       let trapAt: { x: number; y: number; t: number } | null = null;
       let trappedThisFrame = false;
 
-      // Sweep the moving ball against both independently moving blade capsules.
-      // A single blade contact is a solid collision and rebounds the ball.
-      // A split is allowed only when BOTH blades of the same pair contact the
-      // same ball for a short sustained contact, so a genuinely trapped ball
-      // pauses briefly before splitting instead of being dragged by the blades.
+      // Sweep the ball against the moving blade capsules. A split is triggered
+      // when the ball's swept path contacts BOTH blades of the SAME pair during
+      // this frame. The contacts do not need to occur at the exact same sample:
+      // that was causing most visible near-misses in gameplay.
+      const pairContacts = new Map<number, {
+        a?: { x: number; y: number; blade: BladeSegment; t: number };
+        b?: { x: number; y: number; blade: BladeSegment; t: number };
+      }>();
+
       for (let sample = 1; sample <= samples && !cutAt; sample++) {
         const t = sample / samples;
         const px = prevX + dx * t;
@@ -353,38 +357,46 @@ export function ScissorSplitScreen({
           const touchesA = hitA.distance <= contactLimit;
           const touchesB = hitB.distance <= contactLimit;
 
-          // Split anywhere along the blade pair, including the inner/root, middle,
-          // and outer/tip sections. Do not exclude the pivot-side part of either blade.
-          if (touchesA && touchesB && ball.cutCooldown <= 0) {
-            // Both blades are holding the ball: accumulate a short trap interval.
-            // This avoids splitting on a fleeting graze, while preventing the
-            // moving blades from carrying the ball around.
-            trappedThisFrame = true;
-            trapAt = { x: px, y: py, t };
-            ball.trapTime += simDt / samples;
-            if (ball.trapTime >= 0.04) {
-              cutAt = { x: px, y: py, bladeA, bladeB, t };
-              break;
-            }
-          }
-
           // Either blade is a solid obstacle, even when the other blade is
-          // nowhere near the ball. Keep the earliest contact for response.
+          // nowhere near the ball. Preserve the first contact for rebound.
           const candidates = [
             touchesA ? { blade: bladeA, hit: hitA } : null,
             touchesB ? { blade: bladeB, hit: hitB } : null,
           ].filter((v): v is { blade: BladeSegment; hit: ReturnType<typeof distanceToSegment> } => v !== null);
-          if (candidates.length) {
+          if (candidates.length && !bladeCollision) {
             const chosen = candidates.sort((a, b) => a.hit.distance - b.hit.distance)[0];
-            if (!bladeCollision) {
-              bladeCollision = {
-                x: px, y: py, t, blade: chosen.blade,
-                hitX: chosen.hit.x, hitY: chosen.hit.y, distance: chosen.hit.distance,
-              };
+            bladeCollision = {
+              x: px, y: py, t, blade: chosen.blade,
+              hitX: chosen.hit.x, hitY: chosen.hit.y, distance: chosen.hit.distance,
+            };
+          }
+
+          if (ball.cutCooldown <= 0 && (touchesA || touchesB)) {
+            const contacts = pairContacts.get(pair) ?? {};
+            if (touchesA && !contacts.a) {
+              contacts.a = { x: px, y: py, blade: bladeA, t };
             }
-            // Keep sweeping later samples: the ball may become trapped between
-            // both blades later in this same frame. A single-blade hit alone
-            // remains a solid bounce if no two-blade cut is detected.
+            if (touchesB && !contacts.b) {
+              contacts.b = { x: px, y: py, blade: bladeB, t };
+            }
+            pairContacts.set(pair, contacts);
+
+            // A ball crossing both blades is cut even if each contact falls
+            // between different sweep samples. This works at the root, middle,
+            // or tip because distanceToSegment checks the entire blade.
+            if (contacts.a && contacts.b) {
+              const cutX = (contacts.a.x + contacts.b.x) / 2;
+              const cutY = (contacts.a.y + contacts.b.y) / 2;
+              cutAt = {
+                x: cutX, y: cutY,
+                bladeA: contacts.a.blade,
+                bladeB: contacts.b.blade,
+                t: Math.max(contacts.a.t, contacts.b.t),
+              };
+              trappedThisFrame = true;
+              trapAt = { x: cutX, y: cutY, t };
+              break;
+            }
           }
         }
       }
