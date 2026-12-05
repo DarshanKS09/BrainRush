@@ -26,7 +26,7 @@ type Settings = {
     soundEnabled: boolean;
     ballRadius: number;
     timerEnabled: boolean;
-    timerDurationMinutes: number;
+    timerDurationSeconds: number;
 };
 
 const DEFAULT_SETTINGS: Settings = {
@@ -38,7 +38,7 @@ const DEFAULT_SETTINGS: Settings = {
     soundEnabled: true,
     ballRadius: 6,
     timerEnabled: false,
-    timerDurationMinutes: 1,
+    timerDurationSeconds: 10,
 };
 
 const COLOR_PRESETS = [
@@ -121,7 +121,6 @@ export function EscapeTheRingScreen({
     const [showSettings, setShowSettings] = useState(true);
     const [escapedCount, setEscapedCount] = useState(0);
     const [ballCountLive, setBallCountLive] = useState(1);
-    const [timerRemainingSeconds, setTimerRemainingSeconds] = useState(0);
     const [generatedBallResult, setGeneratedBallResult] = useState<number | null>(null);
 
     useEffect(() => {
@@ -226,6 +225,48 @@ export function EscapeTheRingScreen({
         }
     }, []);
 
+    const playTimerAlarm = useCallback(() => {
+        const audioContext = collisionAudioContextRef.current;
+
+        if (!audioContext || audioContext.state !== 'running') {
+            playSound('win');
+            return;
+        }
+
+        const startAt = audioContext.currentTime;
+
+        // Three short alarm beeps.
+        for (let i = 0; i < 3; i++) {
+            const beepStart = startAt + i * 0.45;
+
+            const oscillator = audioContext.createOscillator();
+            const gain = audioContext.createGain();
+
+            oscillator.type = 'square';
+            oscillator.frequency.setValueAtTime(880, beepStart);
+
+            gain.gain.setValueAtTime(0.0001, beepStart);
+            gain.gain.exponentialRampToValueAtTime(
+                0.16,
+                beepStart + 0.015,
+            );
+            gain.gain.setValueAtTime(
+                0.16,
+                beepStart + 0.25,
+            );
+            gain.gain.exponentialRampToValueAtTime(
+                0.0001,
+                beepStart + 0.32,
+            );
+
+            oscillator.connect(gain);
+            gain.connect(audioContext.destination);
+
+            oscillator.start(beepStart);
+            oscillator.stop(beepStart + 0.34);
+        }
+    }, []);
+
     const stopToIdle = useCallback(() => {
         const s = settingsRef.current;
 
@@ -241,7 +282,6 @@ export function EscapeTheRingScreen({
         generatedBallCountRef.current = 1;
         timerRemainingRef.current = 0;
 
-        setTimerRemainingSeconds(0);
         setGeneratedBallResult(null);
 
         phaseRef.current = 'idle';
@@ -278,14 +318,12 @@ export function EscapeTheRingScreen({
         setGeneratedBallResult(null);
 
         timerEndAtRef.current = s.timerEnabled
-            ? performance.now() + s.timerDurationMinutes * 60 * 1000
+            ? performance.now() + s.timerDurationSeconds * 1000
             : 0;
 
         timerRemainingRef.current = s.timerEnabled
-            ? s.timerDurationMinutes * 60
+            ? s.timerDurationSeconds
             : 0;
-
-        setTimerRemainingSeconds(timerRemainingRef.current);
 
         phaseRef.current = 'running';
         setPhase('running');
@@ -312,12 +350,10 @@ export function EscapeTheRingScreen({
                 Math.ceil((timerEndAt - performance.now()) / 1000),
             );
 
-            if (remaining !== timerRemainingRef.current) {
-                timerRemainingRef.current = remaining;
-                setTimerRemainingSeconds(remaining);
-            }
+            timerRemainingRef.current = remaining;
 
             if (remaining <= 0) {
+                // Set to zero first so the alarm can only trigger once.
                 timerEndAtRef.current = 0;
 
                 phaseRef.current = 'finished';
@@ -328,7 +364,7 @@ export function EscapeTheRingScreen({
                 haptic('success');
 
                 if (s.soundEnabled) {
-                    playSound('win');
+                    playTimerAlarm();
                 }
 
                 return;
@@ -610,7 +646,7 @@ export function EscapeTheRingScreen({
         }
 
         setEscapedCount(escapedCountRef.current);
-    }, [playMetallicCollision]);
+    }, [playMetallicCollision, playTimerAlarm]);
 
     const draw = useCallback(() => {
         const canvas = canvasRef.current;
@@ -619,7 +655,6 @@ export function EscapeTheRingScreen({
         if (!canvas || !container) return;
 
         const dpr = window.devicePixelRatio || 1;
-
         const rect = container.getBoundingClientRect();
 
         const w = rect.width;
@@ -645,7 +680,7 @@ export function EscapeTheRingScreen({
         ctx2.setTransform(dpr, 0, 0, dpr, 0, 0);
 
         const cx = w / 2;
-        const cy = h / 2;
+        const cy = h / 2 - 20;
 
         const ringRadius = Math.min(w, h) * 0.38;
         const s = settingsRef.current;
@@ -692,15 +727,18 @@ export function EscapeTheRingScreen({
             (ball) => !ball.escaped,
         ).length;
 
+        const counterY = Math.min(
+            cy + ringRadius + 14,
+            h - 40,
+        );
+
+        // Ball counter.
+        ctx2.save();
+
         ctx2.fillStyle = '#e2e8f0';
-        ctx2.font = 'bold 14px system-ui, -apple-system, sans-serif';
+        ctx2.font = 'bold 15px system-ui, -apple-system, sans-serif';
         ctx2.textAlign = 'center';
         ctx2.textBaseline = 'middle';
-
-        const counterY = Math.min(
-            cy + ringRadius + 18,
-            h - 10,
-        );
 
         ctx2.fillText(
             `${activeBallCount}`,
@@ -708,6 +746,46 @@ export function EscapeTheRingScreen({
             counterY,
         );
 
+        ctx2.restore();
+
+        // Digital countdown below the ball counter.
+        if (
+            phaseRef.current === 'running' &&
+            s.timerEnabled
+        ) {
+            const seconds = timerRemainingRef.current;
+
+            const minutes = Math.floor(seconds / 60);
+            const remainingSeconds = seconds % 60;
+
+            const digitalTime =
+                `${String(minutes).padStart(2, '0')}:` +
+                `${String(remainingSeconds).padStart(2, '0')}`;
+
+            ctx2.save();
+
+            ctx2.fillStyle =
+                seconds <= 5 ? '#fb7185' : '#22d3ee';
+
+            ctx2.font = 'bold 24px monospace';
+            ctx2.textAlign = 'center';
+            ctx2.textBaseline = 'middle';
+
+            ctx2.shadowColor =
+                seconds <= 5 ? '#fb7185' : '#22d3ee';
+
+            ctx2.shadowBlur = 14;
+
+            ctx2.fillText(
+                digitalTime,
+                cx,
+                Math.min(counterY + 25, h - 12),
+            );
+
+            ctx2.restore();
+        }
+
+        // Draw all balls.
         for (const ball of ballsRef.current) {
             ctx2.fillStyle = ball.color;
 
@@ -809,7 +887,7 @@ export function EscapeTheRingScreen({
         const y = e.clientY - rect.top;
 
         const cx = rect.width / 2;
-        const cy = rect.height / 2;
+        const cy = rect.height / 2 - 20;
 
         const dist = Math.hypot(x - cx, y - cy);
 
@@ -858,14 +936,6 @@ export function EscapeTheRingScreen({
                 </button>
             </div>
 
-            {phase === 'running' && timerEndAtRef.current > 0 ? (
-                <div className="my-1 text-center text-sm font-bold tabular-nums text-neon-cyan">
-                    Time remaining:{' '}
-                    {Math.floor(timerRemainingSeconds / 60)}:
-                    {String(timerRemainingSeconds % 60).padStart(2, '0')}
-                </div>
-            ) : null}
-
             {showSettings ? (
                 <div className="max-h-[55%] min-h-0 shrink-0 overflow-y-auto rounded-3xl bg-panel p-4 shadow-card space-y-3">
                     <div className="flex items-center justify-between rounded-xl bg-navy px-3 py-2">
@@ -889,8 +959,8 @@ export function EscapeTheRingScreen({
                             }
                             aria-pressed={settings.timerEnabled}
                             className={`rounded-xl px-3 py-1.5 text-xs font-bold active:scale-95 ${settings.timerEnabled
-                                    ? 'bg-neon-cyan text-navy'
-                                    : 'bg-slate-700 text-slate-200'
+                                ? 'bg-neon-cyan text-navy'
+                                : 'bg-slate-700 text-slate-200'
                                 }`}
                         >
                             {settings.timerEnabled ? 'ON' : 'OFF'}
@@ -905,32 +975,29 @@ export function EscapeTheRingScreen({
                                 </label>
 
                                 <span className="text-xs font-bold text-white">
-                                    {settings.timerDurationMinutes}{' '}
-                                    {settings.timerDurationMinutes === 1
-                                        ? 'minute'
-                                        : 'minutes'}
+                                    {settings.timerDurationSeconds} seconds
                                 </span>
                             </div>
 
                             <input
                                 type="range"
                                 min="1"
-                                max="10"
+                                max="30"
                                 step="1"
-                                value={settings.timerDurationMinutes}
+                                value={settings.timerDurationSeconds}
                                 onChange={(e) =>
                                     handleSettingChange(
-                                        'timerDurationMinutes',
+                                        'timerDurationSeconds',
                                         parseInt(e.target.value, 10),
                                     )
                                 }
                                 className="w-full"
-                                aria-label="Timer duration in minutes"
+                                aria-label="Timer duration in seconds"
                             />
 
                             <div className="flex justify-between text-[10px] text-slate-500">
-                                <span>1 min</span>
-                                <span>10 min</span>
+                                <span>1 sec</span>
+                                <span>30 sec</span>
                             </div>
                         </div>
                     ) : null}
@@ -1093,9 +1160,9 @@ export function EscapeTheRingScreen({
                                     }
                                     aria-label={`Ball colour ${c}`}
                                     className={`h-7 w-7 rounded-full border-2 transition-transform active:scale-90 ${settings.ballColor.toLowerCase() ===
-                                            c.toLowerCase()
-                                            ? 'border-white scale-110'
-                                            : 'border-transparent'
+                                        c.toLowerCase()
+                                        ? 'border-white scale-110'
+                                        : 'border-transparent'
                                         }`}
                                     style={{ background: c }}
                                 />
@@ -1170,22 +1237,22 @@ export function EscapeTheRingScreen({
 
                     {phase === 'finished' &&
                         generatedBallResult !== null ? (
-                        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/45">
-                            <div className="rounded-3xl border border-neon-cyan/50 bg-slate-900/95 px-7 py-6 text-center shadow-2xl animate-bounce">
-                                <div className="text-xs font-bold uppercase tracking-[0.2em] text-neon-cyan">
+                        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/55">
+                            <div className="rounded-3xl border border-cyan-300/70 bg-slate-900/95 px-7 py-6 text-center shadow-2xl">
+                                <div className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-300">
                                     Time's up!
                                 </div>
 
-                                <div className="mt-2 text-5xl font-black tabular-nums text-white">
+                                <div className="mt-2 text-6xl font-black tabular-nums text-cyan-300 drop-shadow-[0_0_18px_rgba(34,211,238,0.9)]">
                                     {generatedBallResult.toLocaleString()}
                                 </div>
 
-                                <div className="mt-1 text-sm font-semibold text-slate-300">
-                                    total balls generated
+                                <div className="mt-1 text-sm font-bold uppercase tracking-wider text-white">
+                                    Total balls generated
                                 </div>
 
                                 <div className="mt-4 text-xs text-slate-400">
-                                    Tap the centre of the ring to play again
+                                    Tap the centre of the ring or press Reset to play again
                                 </div>
                             </div>
                         </div>
