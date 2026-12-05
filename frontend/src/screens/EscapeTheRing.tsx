@@ -22,6 +22,7 @@ type Settings = {
   gapSize: number; // radians
   ballColor: string;
   soundEnabled: boolean;
+  ballRadius: number; // radius of each ball in pixels
 };
 
 const DEFAULT_SETTINGS: Settings = {
@@ -31,10 +32,10 @@ const DEFAULT_SETTINGS: Settings = {
   gapSize: 0.4,
   ballColor: '#22d3ee',
   soundEnabled: true,
+  ballRadius: 6,
 };
 
 const COLOR_PRESETS = ['#22d3ee', '#8b5cf6', '#e879f9', '#fbbf24', '#34d399', '#f87171', '#ffffff', '#f472b6'];
-const BALL_RADIUS = 6;
 const MAX_BALLS = 50000;
 const ESCAPE_EFFECT_MS = 600;
 
@@ -77,11 +78,104 @@ export function EscapeTheRingScreen({
   const lastTimeRef = useRef(0);
   const escapedCountRef = useRef(0);
 
-  const [phase, setPhase] = useState<Phase>('idle');
+  // Shared audio context for game sounds (unlocked via user gesture).
+  const audioContextRef = useRef<AudioContext | null>(null);
+
+  // Ensure the audio context is created and resumed after a user gesture.
+  const ensureSoundAudio = useCallback(async (): Promise<AudioContext | null> => {
+    if (typeof window === 'undefined') return null;
+    const AudioContextClass = window.AudioContext;
+    if (!AudioContextClass) return null;
+    try {
+      if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
+        audioContextRef.current = new AudioContextClass();
+      }
+      const audio = audioContextRef.current;
+      if (audio.state !== 'running') await audio.resume();
+      return audio.state === 'running' ? audio : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // Throttle bounce sounds so many simultaneous wall hits don't overwhelm the audio engine.
+  const lastBounceSoundRef = useRef(0);
+
+  // Play a game sound (start / bounce / win). Respects settings.soundEnabled and throttling.
+  const playGameSound = useCallback((kind: 'start' | 'bounce' | 'win') => {
+    if (!settingsRef.current.soundEnabled) return;
+    const audio = audioContextRef.current;
+    if (!audio || audio.state !== 'running') return;
+
+    const now = audio.currentTime;
+    // Throttle bounce sounds to avoid audio buffer overflow from many simultaneous hits.
+    if (kind === 'bounce') {
+      if (now - lastBounceSoundRef.current < 0.035) return;
+      lastBounceSoundRef.current = now;
+    }
+
+    const c = audioContextRef.current!;
+
+    const makeMetalClack = (level: number) => {
+      const length = Math.max(1, Math.floor(c.sampleRate * 0.028));
+      const buffer = c.createBuffer(1, length, c.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        const envelope = Math.pow(1 - i / length, 5);
+        data[i] = (Math.random() * 2 - 1) * envelope;
+      }
+      const source = c.createBufferSource();
+      const filter = c.createBiquadFilter();
+      const gain = c.createGain();
+      source.buffer = buffer;
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(2600, now);
+      filter.Q.setValueAtTime(0.9, now);
+      gain.gain.setValueAtTime(level, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.025);
+      source.connect(filter);
+      filter.connect(gain);
+      gain.connect(c.destination);
+      source.start(now);
+      source.stop(now + 0.03);
+    };
+
+    const makeMetalPing = (frequency: number, gainValue: number, decay: number, offset = 0) => {
+      const osc = c.createOscillator();
+      const gainNode = c.createGain();
+      const filter = c.createBiquadFilter();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(frequency, now + offset);
+      filter.type = 'highpass';
+      filter.frequency.setValueAtTime(700, now + offset);
+      gainNode.gain.setValueAtTime(0.0001, now + offset);
+      gainNode.gain.exponentialRampToValueAtTime(gainValue, now + offset + 0.002);
+      gainNode.gain.exponentialRampToValueAtTime(0.0001, now + offset + decay);
+      osc.connect(filter);
+      filter.connect(gainNode);
+      gainNode.connect(c.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + decay + 0.01);
+    };
+
+    if (kind === 'start') {
+      makeMetalPing(980, 0.045, 0.10);
+    } else if (kind === 'win') {
+      makeMetalPing(523.25, 0.2, 0.3);
+      makeMetalPing(659.25, 0.2, 0.3, 0.1);
+      makeMetalPing(783.99, 0.2, 0.3, 0.2);
+    } else {
+      // 'bounce' - metallic wall collision sound, same as Scissor Split.
+      makeMetalClack(0.12);
+      makeMetalPing(2150, 0.075, 0.085, 0.002);
+      makeMetalPing(3270, 0.035, 0.055, 0.006);
+    }
+  }, []);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [showSettings, setShowSettings] = useState(true);
   const [escapedCount, setEscapedCount] = useState(0);
   const [ballCountLive, setBallCountLive] = useState(1);
+  const [phase, setPhase] = useState<Phase>('idle');
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -150,7 +244,7 @@ export function EscapeTheRingScreen({
     if (cw <= 0 || ch <= 0) return;
 
     const ringRadius = Math.min(cw, ch) * 0.38;
-    const B = ringRadius - BALL_RADIUS;
+    const B = ringRadius - s.ballRadius;
     const gapSize = s.gapSize;
     const simSpeed = 1;
 
@@ -185,7 +279,7 @@ export function EscapeTheRingScreen({
           // A ball already crossing the opening is allowed to leave.
           ball.x += ball.vx * dt * simSpeed;
           ball.y += ball.vy * dt * simSpeed;
-          if (Math.hypot(ball.x, ball.y) > ringRadius + BALL_RADIUS) {
+          if (Math.hypot(ball.x, ball.y) > ringRadius + s.ballRadius) {
             ball.escaped = true;
             ball.escapeTime = now;
             escapedCountRef.current++;
@@ -259,7 +353,7 @@ export function EscapeTheRingScreen({
         // The opening is the only place where outward travel is permitted.
         ball.x = endX;
         ball.y = endY;
-        if (Math.hypot(ball.x, ball.y) > ringRadius + BALL_RADIUS) {
+        if (Math.hypot(ball.x, ball.y) > ringRadius + s.ballRadius) {
           ball.escaped = true;
           ball.escapeTime = now;
           escapedCountRef.current++;
@@ -297,7 +391,7 @@ export function EscapeTheRingScreen({
       ball.x = nx * safeRadius;
       ball.y = ny * safeRadius;
 
-      if (s.soundEnabled) playSound('metallicTap');
+      if (s.soundEnabled) playGameSound('bounce');
 
       const activeQueued = next.reduce((count, item) => count + (item.escaped ? 0 : 1), 0);
       const ballIndex = balls.indexOf(ball);
@@ -409,8 +503,13 @@ export function EscapeTheRingScreen({
     for (const ball of ballsRef.current) {
       ctx2.fillStyle = ball.color;
       ctx2.beginPath();
-      ctx2.arc(cx + ball.x, cy + ball.y, BALL_RADIUS, 0, Math.PI * 2);
+      ctx2.arc(cx + ball.x, cy + ball.y, s.ballRadius, 0, Math.PI * 2);
       ctx2.fill();
+      // Thin outline keeps neighbouring balls visually distinct when crowded.
+      ctx2.shadowBlur = 0;
+      ctx2.lineWidth = 1;
+      ctx2.strokeStyle = 'rgba(8, 12, 24, 0.95)';
+      ctx2.stroke();
     }
   }, []);
 
@@ -458,6 +557,7 @@ export function EscapeTheRingScreen({
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     unlockAudio();
+    void ensureSoundAudio();
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -574,6 +674,14 @@ export function EscapeTheRingScreen({
           </div>
 
           <div className="flex items-center justify-between">
+            <label className="text-xs text-slate-400">Ball size</label>
+            <span className="text-xs font-bold text-white">{settings.ballRadius} px</span>
+          </div>
+          <input type="range" min="3" max="14" step="1" value={settings.ballRadius}
+            onChange={(e) => handleSettingChange('ballRadius', parseInt(e.target.value))}
+            className="w-full" />
+
+          <div className="flex items-center justify-between">
             <label className="text-xs text-slate-400">Sound</label>
             <button
               type="button"
@@ -586,8 +694,8 @@ export function EscapeTheRingScreen({
               {settings.soundEnabled ? '🔊 On' : '🔇 Muted'}
             </button>
           </div>
-        </div>
-      ) : null}
+                  </div>
+        ) : null}
 
       <div className="flex min-h-[220px] min-w-0 flex-1 items-stretch justify-stretch overflow-hidden">
         <div ref={containerRef} className="relative h-full min-h-[220px] w-full min-w-0 flex-1 overflow-hidden">
