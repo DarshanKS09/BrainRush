@@ -11,7 +11,7 @@ import { PerfectPlayScreen } from './screens/PerfectPlay';
 import { MazePlayScreen } from './screens/MazePlay';
 import FocusPlayScreen from './screens/FocusPlay';
 import { PaintMixPlayScreen } from './screens/PaintMixPlayScreen';
-import { EscapeTheRingScreen } from './screens/EscapeTheRing';
+import { EscapeTheRingScreen } from './screens/EscapeRing';
 import { ScissorSplitScreen } from './screens/ScissorSplit';
 import { LeaderboardScreen } from './screens/Leaderboard';
 import { ProfileScreen } from './screens/Profile';
@@ -250,11 +250,10 @@ export default function App() {
 
         {referralNotice && (
           <div
-            className={`mb-3 rounded-2xl border p-3 text-center ${
-              referralNotice.kind === 'success'
-                ? 'border-neon-cyan/30 bg-cyan-500/10'
-                : 'border-amber-400/30 bg-amber-500/10'
-            }`}
+            className={`mb-3 rounded-2xl border p-3 text-center ${referralNotice.kind === 'success'
+              ? 'border-neon-cyan/30 bg-cyan-500/10'
+              : 'border-amber-400/30 bg-amber-500/10'
+              }`}
             role="status"
           >
             <p className="text-sm font-semibold text-white">{referralNotice.text}</p>
