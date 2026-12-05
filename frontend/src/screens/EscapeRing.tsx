@@ -779,7 +779,7 @@ export function EscapeTheRingScreen({
             ctx2.fillText(
                 digitalTime,
                 cx,
-                Math.min(counterY + 25, h - 12),
+                Math.min(counterY + 38, h - 12),
             );
 
             ctx2.restore();
@@ -1249,10 +1249,6 @@ export function EscapeTheRingScreen({
 
                                 <div className="mt-1 text-sm font-bold uppercase tracking-wider text-white">
                                     Total balls generated
-                                </div>
-
-                                <div className="mt-4 text-xs text-slate-400">
-                                    Tap the centre of the ring or press Reset to play again
                                 </div>
                             </div>
                         </div>
