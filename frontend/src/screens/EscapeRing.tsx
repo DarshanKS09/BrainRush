@@ -57,7 +57,7 @@ function angularDist(a: number, b: number): number {
     return d;
 }
 
-function makeIdleBall(color: string, radius: number): Ball {
+function makeIdleBall(color: string): Ball {
     return { x: 0, y: 0, vx: 0, vy: 0, color, escaped: false, escapeTime: 0 };
 }
 
