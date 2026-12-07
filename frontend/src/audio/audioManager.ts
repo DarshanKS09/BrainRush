@@ -169,21 +169,44 @@ function schedule(
   for (const tone of spec.tones ?? []) {
     const t0 = startAt + (tone.delay ?? 0);
     const dur = Math.max(0.02, tone.dur);
-    const osc = target.createOscillator();
-    const gain = target.createGain();
-    osc.type = tone.type ?? 'sine';
-    osc.frequency.setValueAtTime(Math.max(20, tone.freq), t0);
-    if (tone.to) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(20, tone.to), t0 + dur);
+
+    // If tone.type is 'noise', use the noise generation path instead of an oscillator
+      if (tone.type === 'noise') {
+        const frames = Math.max(1, Math.floor(target.sampleRate * dur));
+        const buffer = target.createBuffer(1, frames, target.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < frames; i += 1) data[i] = Math.random() * 2 - 1;
+        const src = target.createBufferSource();
+        src.buffer = buffer;
+        const filter = target.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(tone.filter ?? 800, t0);
+        filter.Q.value = tone.q ?? 1.2;
+        const gain = target.createGain();
+        const peak = Math.max(0.0001, (tone.gain ?? 0.2) * level);
+        gain.gain.setValueAtTime(peak, t0);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        src.connect(filter).connect(gain).connect(destination);
+        src.start(t0);
+        src.stop(t0 + dur + 0.02);
+        sources.push(src);
+      } else {
+      const osc = target.createOscillator();
+      const gain = target.createGain();
+      osc.type = tone.type ?? 'sine';
+      osc.frequency.setValueAtTime(Math.max(20, tone.freq), t0);
+      if (tone.to) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, tone.to), t0 + dur);
+      }
+      const peak = Math.max(0.0001, (tone.gain ?? 0.4) * level);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(0.012, dur * 0.25));
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(gain).connect(destination);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.02);
+      sources.push(osc);
     }
-    const peak = Math.max(0.0001, (tone.gain ?? 0.4) * level);
-    gain.gain.setValueAtTime(0.0001, t0);
-    gain.gain.exponentialRampToValueAtTime(peak, t0 + Math.min(0.012, dur * 0.25));
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(gain).connect(destination);
-    osc.start(t0);
-    osc.stop(t0 + dur + 0.02);
-    sources.push(osc);
   }
 
   for (const noise of spec.noises ?? []) {

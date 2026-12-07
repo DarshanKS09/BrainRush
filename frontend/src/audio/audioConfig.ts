@@ -57,7 +57,11 @@ export interface ToneSpec {
   dur: number;
   /** Start offset in seconds (for arpeggios). */
   delay?: number;
-  type?: OscillatorType;
+  type?: OscillatorType | 'noise';
+  /** Optional band-pass filter centre frequency in Hz. Used when type is 'noise'. */
+  filter?: number;
+  /** Optional Q factor for the filter. Used when type is 'noise'. */
+  q?: number;
   /** Peak gain 0..1 before the per-sound level is applied. */
   gain?: number;
 }
