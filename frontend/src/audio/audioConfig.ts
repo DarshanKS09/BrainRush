@@ -20,6 +20,16 @@ export type SoundName =
   | 'countdown'
   | 'start'
   | 'metallicTap'
+  | 'hydraulicMotor'
+  | 'pressContact'
+  | 'rubberSquish'
+  | 'plasticCrack'
+  | 'glassBreak'
+  | 'sandCrush'
+  | 'metalCrush'
+  | 'slimeSplash'
+  | 'scoreReward'
+  | 'comboMilestone'
   | 'focusCorrect'
   | 'focusWrong'
   | 'focusTargetChange'
@@ -98,6 +108,68 @@ export const SOUNDS: Record<SoundName, SoundSpec> = {
     noises: [{ dur: 0.05, gain: 0.5, filter: 3400, q: 1.6 }],
     level: 0.7,
     minGapMs: 10,
+  },
+  hydraulicMotor: {
+    tones: [{ freq: 200, dur: 0.5, type: 'sine', gain: 0.3 }],
+    level: 0.5,
+    minGapMs: 200,
+  },
+  pressContact: {
+    tones: [{ freq: 880, dur: 0.05, type: 'square', gain: 0.6 }],
+    noises: [{ dur: 0.08, gain: 0.3, filter: 1200, q: 1.4 }],
+    level: 0.6,
+    minGapMs: 50,
+  },
+  rubberSquish: {
+    tones: [{ freq: 150, to: 80, dur: 0.2, type: 'triangle', gain: 0.4 }],
+    noises: [{ dur: 0.1, gain: 0.2, filter: 200, q: 0.8 }],
+    level: 0.4,
+    minGapMs: 80,
+  },
+  plasticCrack: {
+    tones: [{ freq: 440, to: 220, dur: 0.15, type: 'sawtooth', gain: 0.5 }],
+    noises: [{ dur: 0.06, gain: 0.2, filter: 800, q: 1.2 }],
+    level: 0.5,
+    minGapMs: 100,
+  },
+  glassBreak: {
+    tones: [{ freq: 1200, dur: 0.1, type: 'sine', gain: 0.5 }],
+    noises: [{ dur: 0.05, gain: 0.3, filter: 2800, q: 2.0 }],
+    level: 0.55,
+    minGapMs: 120,
+  },
+  sandCrush: {
+    tones: [{ freq: 220, dur: 0.15, type: 'noise', gain: 0.3 }],
+    noises: [{ dur: 0.3, gain: 0.2, filter: 400, q: 0.6 }],
+    level: 0.35,
+    minGapMs: 100,
+  },
+  metalCrush: {
+    tones: [{ freq: 180, to: 100, dur: 0.3, type: 'sine', gain: 0.4 }],
+    noises: [{ dur: 0.15, gain: 0.3, filter: 200, q: 0.7 }],
+    level: 0.5,
+    minGapMs: 150,
+  },
+  slimeSplash: {
+    tones: [{ freq: 330, dur: 0.2, type: 'sine', gain: 0.35 }],
+    noises: [{ dur: 0.25, gain: 0.25, filter: 300, q: 0.9 }],
+    level: 0.3,
+    minGapMs: 100,
+  },
+  scoreReward: {
+    tones: [{ freq: 783.99, dur: 0.1, type: 'sine', gain: 0.4 },
+      { freq: 1046.5, dur: 0.1, type: 'sine', gain: 0.42, delay: 0.08 },
+    ],
+    level: 0.4,
+    minGapMs: 200,
+  },
+  comboMilestone: {
+    tones: [{ freq: 523.25, dur: 0.1, type: 'sine', gain: 0.45 },
+      { freq: 659.25, dur: 0.1, type: 'sine', gain: 0.45, delay: 0.07 },
+      { freq: 783.99, dur: 0.1, type: 'sine', gain: 0.48, delay: 0.09 },
+    ],
+    level: 0.45,
+    minGapMs: 500,
   },
   stop: {
     tones: [

@@ -12,6 +12,7 @@ import { MazePlayScreen } from './screens/MazePlay';
 import FocusPlayScreen from './screens/FocusPlay';
 import { PaintMixPlayScreen } from './screens/PaintMixPlayScreen';
 import { EscapeTheRingScreen } from './screens/EscapeRing';
+import { CrushMasterScreen } from './screens/CrushMaster';
 import { ScissorSplitScreen } from './screens/ScissorSplit';
 import { LeaderboardScreen } from './screens/Leaderboard';
 import { ProfileScreen } from './screens/Profile';
@@ -427,6 +428,12 @@ export default function App() {
             key={route.sessionId}
             ctx={ctx}
             sessionId={route.sessionId}
+            onExit={() => setRoute({ name: 'games' })}
+          />
+        )}
+        {route.name === 'play' && route.gameId === 'crush_master' && (
+          <CrushMasterScreen
+            key={route.sessionId}
             onExit={() => setRoute({ name: 'games' })}
           />
         )}
