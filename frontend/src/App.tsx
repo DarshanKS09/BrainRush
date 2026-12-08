@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { initWebApp, type WebAppContext } from './telegram';
 import { api, ApiError } from './api';
 import { BottomNav, type Tab } from './components/BottomNav';
+import { Loading, ErrorNotice } from './components/ui';
 import { HomeScreen } from './screens/Home';
 import { GamesScreen } from './screens/Games';
 import { PlayScreen } from './screens/Play';
@@ -76,6 +77,8 @@ export default function App() {
   const [claimDone, setClaimDone] = useState(pendingCode === null);
   const [claimFailed, setClaimFailed] = useState(false);
   const [claimAttempt, setClaimAttempt] = useState(0);
+  const [appInitializing, setAppInitializing] = useState(true);
+  const [initError, setInitError] = useState<string | null>(null);
 
   // [diag] TEMPORARY: first-launch auth initialization start. initData is
   // auth INPUT sent per request as X-Telegram-Init-Data — length only.
@@ -85,6 +88,27 @@ export default function App() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!ctx.initData && !ctx.isDevMock) {
+      setAppInitializing(false);
+      setInitError("Open this app from Telegram using the Open BrainRush button to play with your account.");
+      return;
+    }
+
+    const initCheck = setTimeout(() => {
+      if (!cancelled && !ctx.initData && !ctx.isDevMock) {
+        setInitError("Failed to initialize Telegram WebApp. Please try again.");
+        setAppInitializing(false);
+      }
+    }, 5000);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(initCheck);
+    };
+  }, [ctx.initData, ctx.isDevMock]);
 
   useEffect(() => {
     if (!pendingCode || !ctx.initData || claimDone) return;
@@ -189,6 +213,26 @@ export default function App() {
   // While a referral claim is unsettled, show a splash instead of the app:
   // any screen would auto-register via /api/me and void a newcomer's bonus.
   if (pendingCode && !claimDone) {
+ // Show loading/error state during initial app bootstrap
+  if (appInitializing) {
+    return (
+      <div className="app-bg min-h-screen text-white">
+        <div className="mx-auto max-w-md px-4 pb-24 pt-10">
+          <div className="rounded-3xl bg-panel p-6 text-center shadow-card">
+            <div className="text-4xl" aria-hidden>
+              🧠
+            </div>
+            <h1 className="mt-2 text-xl font-bold">BrainRush Arcade</h1>
+            {initError ? (
+              <ErrorNotice message={initError} onRetry={() => window.location.reload()} />
+            ) : (
+              <Loading label="Loading your arcade…" />
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
     return (
       <div className="app-bg min-h-screen text-white">
         <div className="mx-auto max-w-md px-4 pb-24 pt-10">
