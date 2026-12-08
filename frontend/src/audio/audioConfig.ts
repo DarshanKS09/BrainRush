@@ -49,7 +49,7 @@ export type SoundName =
   | 'paintReveal';
 
 export interface ToneSpec {
-  /** Starting frequency in Hz. */
+  /** Starting frequency in Hzs. */
   freq: number;
   /** Optional exponential glide target in Hz. */
   to?: number;
@@ -162,15 +162,15 @@ export const SOUNDS: Record<SoundName, SoundSpec> = {
   },
   scoreReward: {
     tones: [{ freq: 783.99, dur: 0.1, type: 'sine', gain: 0.4 },
-      { freq: 1046.5, dur: 0.1, type: 'sine', gain: 0.42, delay: 0.08 },
+    { freq: 1046.5, dur: 0.1, type: 'sine', gain: 0.42, delay: 0.08 },
     ],
     level: 0.4,
     minGapMs: 200,
   },
   comboMilestone: {
     tones: [{ freq: 523.25, dur: 0.1, type: 'sine', gain: 0.45 },
-      { freq: 659.25, dur: 0.1, type: 'sine', gain: 0.45, delay: 0.07 },
-      { freq: 783.99, dur: 0.1, type: 'sine', gain: 0.48, delay: 0.09 },
+    { freq: 659.25, dur: 0.1, type: 'sine', gain: 0.45, delay: 0.07 },
+    { freq: 783.99, dur: 0.1, type: 'sine', gain: 0.48, delay: 0.09 },
     ],
     level: 0.45,
     minGapMs: 500,
