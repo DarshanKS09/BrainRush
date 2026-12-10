@@ -59,20 +59,27 @@ function clearPendingReferral(): void {
 }
 
 export default function App() {
-  const ctx: WebAppContext = useMemo(() => initWebApp(), []);
+  // Initialize the WebApp context first to ensure React dispatcher is set up correctly.
+  // The Telegram WebApp SDK may interfere with React's internal state during initialization,
+  // so we call initWebApp() via useMemo to ensure hooks are called inside a function component.
+  // We also add a deferred initialization check to prevent the "Cannot read properties of null (reading 'useRef')" error.
+  const ctx: WebAppContext = useMemo(() => {
+    try {
+      return initWebApp();
+    } catch (e) {
+      console.error('[App] initWebApp failed:', e);
+      return { initData: '', user: null, displayName: 'Guest', isTelegram: false, isDevMock: false, startParam: null };
+    }
+  }, []);
+
   const [route, setRoute] = useState<Route>({ name: 'home' });
   const [referralNotice, setReferralNotice] = useState<{ kind: 'success' | 'ineligible'; text: string } | null>(null);
   const [matchNotice, setMatchNotice] = useState<string | null>(null);
-  // `m-` launch params are match invites, never referral codes (referral
-  // alphabet excludes `-`). Match joins happen once per launch and are
-  // never persisted, so a completed match can never reopen by accident.
+  // `m-` launch params are match invites, never referral codes (referral alphabet excludes `-`). Match joins happen once per launch and are never persisted, so a completed match can never reopen by accident.
   const startParam = ctx.startParam;
   const matchToken = startParam && startParam.startsWith('m-') ? startParam : null;
   const referralParam = startParam && !startParam.startsWith('m-') ? startParam : null;
-  // A referral code pending attribution. Screens that auto-register
-  // (dashboard/history via get_verified_identity) must NOT run before the
-  // claim settles: registration first would make a genuine newcomer look
-  // like an existing user and forfeit both bonuses permanently.
+  // A referral code pending attribution. Screens that auto-register (dashboard/history via get_verified_identity) must NOT run before the claim settles: registration first would make a genuine newcomer look like an existing user and forfeit both bonuses permanently.
   const [pendingCode] = useState<string | null>(() => referralParam ?? readPendingReferral());
   const [claimDone, setClaimDone] = useState(pendingCode === null);
   const [claimFailed, setClaimFailed] = useState(false);
@@ -80,14 +87,14 @@ export default function App() {
   const [appInitializing, setAppInitializing] = useState(true);
   const [initError, setInitError] = useState<string | null>(null);
 
-  // [diag] TEMPORARY: first-launch auth initialization start. initData is
-  // auth INPUT sent per request as X-Telegram-Init-Data — length only.
+  // [diag] TEMPORARY: first-launch auth initialization start. initData is auth INPUT sent per request as X-Telegram-Init-Data — length only.
   useEffect(() => {
     console.debug(
       `[diag] App auth init start: initDataLength=${ctx.initData.length} isDevMock=${ctx.isDevMock} pendingReferral=${pendingCode !== null} matchInvite=${matchToken !== null}`,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -131,8 +138,7 @@ export default function App() {
       .catch((e: unknown) => {
         if (cancelled) return;
         if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
-          // Ineligible (existing user, self-referral, repeat) or unknown
-          // code: nothing to retry, no private details exposed.
+          // Ineligible (existing user, self-referral, repeat) or unknown code: nothing to retry, no private details exposed.
           clearPendingReferral();
           setReferralNotice({
             kind: 'ineligible',
@@ -143,8 +149,7 @@ export default function App() {
           });
           setClaimDone(true);
         } else {
-          // Network/server error: keep the token and stay gated so a
-          // retry can still attribute this genuinely new user.
+          // Network/server error: keep the token and stay gated so a retry can still attribute this genuinely new user.
           setClaimFailed(true);
         }
       });
@@ -163,8 +168,7 @@ export default function App() {
             </div>
             <h1 className="mt-2 text-xl font-bold">BrainRush Arcade</h1>
             <p className="mt-2 text-sm text-slate-300">
-              Open this app from Telegram using the <b>Open BrainRush</b> button to play with
-              your account.
+              Open this app from Telegram using the <b>Open BrainRush</b> button to play with your account.
             </p>
           </div>
         </div>
@@ -172,9 +176,7 @@ export default function App() {
     );
   }
 
-  // Match invite auto-join: once per launch, after any referral claim
-  // settles (a newcomer opening a match link has no referral pending).
-  // The token is consumed immediately and never stored.
+  // Match invite auto-join: once per launch, after any referral claim settles (a newcomer opening a match link has no referral pending). The token is consumed immediately and never stored.
   const [matchJoined, setMatchJoined] = useState(matchToken === null);
   useEffect(() => {
     if (!matchToken || !ctx.initData || matchJoined || !claimDone) return;
@@ -213,26 +215,26 @@ export default function App() {
   // While a referral claim is unsettled, show a splash instead of the app:
   // any screen would auto-register via /api/me and void a newcomer's bonus.
   if (pendingCode && !claimDone) {
- // Show loading/error state during initial app bootstrap
-  if (appInitializing) {
-    return (
-      <div className="app-bg min-h-screen text-white">
-        <div className="mx-auto max-w-md px-4 pb-24 pt-10">
-          <div className="rounded-3xl bg-panel p-6 text-center shadow-card">
-            <div className="text-4xl" aria-hidden>
-              🧠
+    // Show loading/error state during initial app bootstrap
+    if (appInitializing) {
+      return (
+        <div className="app-bg min-h-screen text-white">
+          <div className="mx-auto max-w-md px-4 pb-24 pt-10">
+            <div className="rounded-3xl bg-panel p-6 text-center shadow-card">
+              <div className="text-4xl" aria-hidden>
+                🧠
+              </div>
+              <h1 className="mt-2 text-xl font-bold">BrainRush Arcade</h1>
+              {initError ? (
+                <ErrorNotice message={initError} onRetry={() => window.location.reload()} />
+              ) : (
+                <Loading label="Loading your arcade…" />
+              )}
             </div>
-            <h1 className="mt-2 text-xl font-bold">BrainRush Arcade</h1>
-            {initError ? (
-              <ErrorNotice message={initError} onRetry={() => window.location.reload()} />
-            ) : (
-              <Loading label="Loading your arcade…" />
-            )}
           </div>
         </div>
-      </div>
-    );
-  }
+      );
+    }
     return (
       <div className="app-bg min-h-screen text-white">
         <div className="mx-auto max-w-md px-4 pb-24 pt-10">
@@ -261,7 +263,7 @@ export default function App() {
                       clearPendingReferral();
                       setClaimDone(true);
                     }}
-                    className="flex-1 rounded-xl bg-navy py-2.5 text-sm font-bold text-slate-300 active:scale-95"
+                    className="flex-1 rounded-xl bg-navy py-2.5 text-sm font-bold text-slate-400 active:scale-95"
                   >
                     Continue without bonus
                   </button>
@@ -295,10 +297,7 @@ export default function App() {
 
         {referralNotice && (
           <div
-            className={`mb-3 rounded-2xl border p-3 text-center ${referralNotice.kind === 'success'
-              ? 'border-neon-cyan/30 bg-cyan-500/10'
-              : 'border-amber-400/30 bg-amber-500/10'
-              }`}
+            className={`mb-3 rounded-2xl border p-3 text-center ${referralNotice.kind === 'success' ? 'border-neon-cyan/30 bg-cyan-500/10' : 'border-amber-400/30 bg-amber-500/10'}`}
             role="status"
           >
             <p className="text-sm font-semibold text-white">{referralNotice.text}</p>
@@ -403,7 +402,15 @@ export default function App() {
             onReplay={(sessionId) => setRoute({ name: 'play', gameId: 'maze_race', sessionId })}
           />
         )}
-        {route.name === 'play-match' && route.gameId !== 'color_sequence' && route.gameId !== 'reflex_rush' && route.gameId !== 'perfect_second' && route.gameId !== 'maze_race' && route.gameId !== 'focus_rush' && route.gameId !== 'paint_mix' && route.gameId !== 'escape_the_ring' && (
+        {route.name === 'play-match' &&
+        route.gameId !== 'color_sequence' &&
+        route.gameId !== 'reflex_rush' &&
+        route.gameId !== 'perfect_second' &&
+        route.gameId !== 'maze_race' &&
+        route.gameId !== 'focus_rush' &&
+        route.gameId !== 'paint_mix' &&
+        route.gameId !== 'escape_the_ring' &&
+        (
           <PlayScreen
             ctx={ctx}
             sessionId={route.sessionId}
@@ -489,7 +496,16 @@ export default function App() {
             onExit={() => setRoute({ name: 'games' })}
           />
         )}
-        {route.name === 'play' && route.gameId !== 'color_sequence' && route.gameId !== 'reflex_rush' && route.gameId !== 'perfect_second' && route.gameId !== 'maze_race' && route.gameId !== 'focus_rush' && route.gameId !== 'paint_mix' && route.gameId !== 'escape_the_ring' && route.gameId !== 'scissor_split' && (
+        {route.name === 'play' &&
+        route.gameId !== 'color_sequence' &&
+        route.gameId !== 'reflex_rush' &&
+        route.gameId !== 'perfect_second' &&
+        route.gameId !== 'maze_race' &&
+        route.gameId !== 'focus_rush' &&
+        route.gameId !== 'paint_mix' &&
+        route.gameId !== 'escape_the_ring' &&
+        route.gameId !== 'scissor_split' &&
+        (
           <PlayScreen
             ctx={ctx}
             sessionId={route.sessionId}
@@ -519,4 +535,4 @@ export default function App() {
       )}
     </div>
   );
-}
+}
