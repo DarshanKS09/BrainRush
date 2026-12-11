@@ -60,13 +60,13 @@ export function CrushMasterScreen({
     try {
       const stored = localStorage.getItem('crushMasterBestScore');
       if (stored) setBestScore(parseInt(stored, 10));
-    } catch {}
+    } catch { }
   }, []);
 
   useEffect(() => {
     try {
       localStorage.setItem('crushMasterBestScore', bestScore.toString());
-    } catch {}
+    } catch { }
   }, [bestScore]);
 
   const handleCrush = useCallback(() => {
@@ -155,8 +155,8 @@ export function CrushMasterScreen({
       rotation: 0,
     });
 
-    },
-  [level]);
+  },
+    [level]);
 
   const handleButtonPress = useCallback(() => {
     handleCrush();
@@ -334,7 +334,7 @@ export function CrushMasterScreen({
             >
               <span
                 className="absolute inset-0 flex items-center justify-center text-xs font-bold text-white"
-                >
+              >
                 {currentMaterial === 'common' ? '🎾' : currentMaterial === 'uncommon' ? '📦' : currentMaterial === 'rare' ? '🏖️' : currentMaterial === 'epic' ? '💎' : '🔧'}
               </span>
             </div>
