@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { initWebApp, type WebAppContext } from './telegram';
+import { useEffect, useState } from 'react';
+import { type WebAppContext, launchStartParam } from './telegram';
 import { api, ApiError } from './api';
 import { BottomNav, type Tab } from './components/BottomNav';
 import { Loading, ErrorNotice } from './components/ui';
@@ -59,18 +59,42 @@ function clearPendingReferral(): void {
 }
 
 export default function App() {
-  // Initialize the WebApp context first to ensure React dispatcher is set up correctly.
+  const [ctx, setCtx] = useState<WebAppContext>({ initData: '', user: null, displayName: 'Guest', isTelegram: false, isDevMock: false, startParam: null });
+
+  // Initialize the WebApp context after the component mounts, after React's dispatcher is set up.
   // The Telegram WebApp SDK may interfere with React's internal state during initialization,
-  // so we call initWebApp() via useMemo to ensure hooks are called inside a function component.
-  // We also add a deferred initialization check to prevent the "Cannot read properties of null (reading 'useRef')" error.
-  const ctx: WebAppContext = useMemo(() => {
-    try {
-      return initWebApp();
-    } catch (e) {
-      console.error('[App] initWebApp failed:', e);
-      return { initData: '', user: null, displayName: 'Guest', isTelegram: false, isDevMock: false, startParam: null };
-    }
+  // so we use useEffect instead of useMemo to ensure hooks are called inside a valid component context.
+  useEffect(() => {
+    const initialize = async () => {
+      const wa = window.Telegram?.WebApp;
+      if (!wa) {
+        setCtx({ initData: '', user: null, displayName: 'Guest', isTelegram: false, isDevMock: false, startParam: null });
+        return;
+      }
+      try {
+        wa.ready();
+        wa.expand();
+      } catch {
+        /* older clients: non-fatal */
+      }
+      const user = wa.initDataUnsafe?.user ?? null;
+      const displayName =
+        [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || 'Player';
+      const startParam = launchStartParam(wa.initDataUnsafe?.start_param, window.location.search);
+      const initData = wa.initData || '';
+      setCtx({ initData, user, displayName, isTelegram: true, isDevMock: false, startParam });
+      console.debug(
+        `[diag] initWebApp: initData present=${initData.length > 0} length=${initData.length} hasUser=${user !== null}`,
+      );
+    };
+    initialize();
   }, []);
+
+  // ctx is set by useState and useEffect
+  // No useMemo needed - ctx is the state variable directly
+  // The dispatcher is guaranteed set up by the time this runs (useEffect after mount)
+  // Remove useMemo to avoid redeclaring the ctx variable
+
 
   const [route, setRoute] = useState<Route>({ name: 'home' });
   const [referralNotice, setReferralNotice] = useState<{ kind: 'success' | 'ineligible'; text: string } | null>(null);
@@ -86,6 +110,9 @@ export default function App() {
   const [claimAttempt, setClaimAttempt] = useState(0);
   const [appInitializing, setAppInitializing] = useState(true);
   const [initError, setInitError] = useState<string | null>(null);
+  // Token consumed by match auto-join (set only once an attempt settles). Starts null:
+  // matchToken is unknown until ctx arrives via effect, so useState(matchToken===null) would latch true.
+  const [consumedMatchToken, setConsumedMatchToken] = useState<string | null>(null);
 
   // [diag] TEMPORARY: first-launch auth initialization start. initData is auth INPUT sent per request as X-Telegram-Init-Data — length only.
   useEffect(() => {
@@ -158,6 +185,34 @@ export default function App() {
     };
   }, [ctx, pendingCode, claimDone, claimAttempt]);
 
+  // Match invite auto-join (effect hoisted above initData guard; runs once per launch after claim settles, token never persisted).
+  useEffect(() => {
+    if (!matchToken || !ctx.initData || consumedMatchToken === matchToken || !claimDone) return;
+    let cancelled = false;
+    api
+      .matchJoinByToken(ctx.initData, matchToken)
+      .then((v) => {
+        if (cancelled) return;
+        setConsumedMatchToken(matchToken);
+        setRoute({ name: 'match', matchId: v.match_id });
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setConsumedMatchToken(matchToken);
+        setMatchNotice(
+          e instanceof ApiError && e.status === 404
+            ? 'That match invite is invalid or expired.'
+            : e instanceof Error
+              ? e.message
+              : 'Could not join the match.',
+        );
+        setRoute({ name: 'matches' });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ctx.initData, matchToken, consumedMatchToken, claimDone]);
+
   if (!ctx.initData && !ctx.isDevMock) {
     return (
       <div className="app-bg min-h-screen text-white">
@@ -175,35 +230,6 @@ export default function App() {
       </div>
     );
   }
-
-  // Match invite auto-join: once per launch, after any referral claim settles (a newcomer opening a match link has no referral pending). The token is consumed immediately and never stored.
-  const [matchJoined, setMatchJoined] = useState(matchToken === null);
-  useEffect(() => {
-    if (!matchToken || !ctx.initData || matchJoined || !claimDone) return;
-    let cancelled = false;
-    api
-      .matchJoinByToken(ctx.initData, matchToken)
-      .then((v) => {
-        if (cancelled) return;
-        setMatchJoined(true);
-        setRoute({ name: 'match', matchId: v.match_id });
-      })
-      .catch((e: unknown) => {
-        if (cancelled) return;
-        setMatchJoined(true);
-        setMatchNotice(
-          e instanceof ApiError && e.status === 404
-            ? 'That match invite is invalid or expired.'
-            : e instanceof Error
-              ? e.message
-              : 'Could not join the match.',
-        );
-        setRoute({ name: 'matches' });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [ctx.initData, matchToken, matchJoined, claimDone]);
 
   const tab: Tab =
     route.name === 'play' || route.name === 'play-match' || route.name === 'matches' || route.name === 'match' || route.name === 'setup-match'

@@ -58,7 +58,7 @@ function validStartParam(raw: string | null | undefined): string | null {
  * for `?startapp=` deep links; the URL query is a fallback (some clients
  * and local-dev tunnels), never a trusted identity — the backend credits
  * only validated initData identities. */
-function launchStartParam(unsafeParam: string | undefined, search: string): string | null {
+export function launchStartParam(unsafeParam: string | undefined, search: string): string | null {
   const fromTelegram = validStartParam(unsafeParam ?? '');
   if (fromTelegram) return fromTelegram;
   try {

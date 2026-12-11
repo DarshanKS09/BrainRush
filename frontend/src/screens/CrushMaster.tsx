@@ -12,16 +12,15 @@ import {
 
 type GameStates = 'ready' | 'pressing' | 'crushing' | 'releasing' | 'reward' | 'paused' | 'game_over';
 
-const canvasRef = useRef<HTMLCanvasElement>(null);
-const animationFrameRef = useRef<number | null>(null);
-const canvasElementRef = useRef<HTMLCanvasElement>(null);
-
 export function CrushMasterScreen({
   onExit,
 }: {
   onExit: () => void;
 }) {
   useAudioScope();
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const animationFrameRef = useRef<number | null>(null);
+  const canvasElementRef = useRef<HTMLCanvasElement>(null);
 
   const [state, setState] = useState<GameStates>('ready');
   const [crushActive, setCrushActive] = useState(false);
