@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WebAppContext } from '../telegram';
 import { haptic } from '../telegram';
-import { useAudioScope, unlockAudio, setMuted } from '../audio';
+import { useAudioScope, unlockAudio, setMuted, playSound } from '../audio';
 
-type Phase = 'idle' | 'running';
+type Phase = 'idle' | 'running' | 'finished';
 
 type Ball = {
   x: number;
@@ -27,6 +27,8 @@ type ScissorSplitSettings = {
   bladeThickness: number; // thickness/width of blades
   bladeSpeed: number; // angular speed of counter-rotating blades (rad/s)
   ballRadius: number; // radius of each ball in pixels
+  timerEnabled: boolean;
+  timerDurationSeconds: number;
 };
 
 const DEFAULT_SETTINGS: ScissorSplitSettings = {
@@ -40,6 +42,8 @@ const DEFAULT_SETTINGS: ScissorSplitSettings = {
   bladeThickness: 15,
   bladeSpeed: 2.2,
   ballRadius: 6,
+  timerEnabled: false,
+  timerDurationSeconds: 10,
 };
 
 // Color presets for balls
@@ -135,6 +139,8 @@ export function ScissorSplitScreen({
   const settingsRef = useRef<ScissorSplitSettings>(DEFAULT_SETTINGS);
   const lastTimeRef = useRef(0);
   const audioContextRef = useRef<AudioContext | null>(null);
+  const timerEndAtRef = useRef(0);
+  const timerRemainingRef = useRef(0);
 
   // Create one persistent audio context. Resume it after user interaction and
   // recover automatically if the browser suspends it after tab inactivity.
@@ -229,10 +235,44 @@ export function ScissorSplitScreen({
     }
   }, []);
 
+  const playTimerAlarm = useCallback(() => {
+    const audioContext = audioContextRef.current;
+
+    if (!audioContext || audioContext.state !== 'running') {
+      playSound('win');
+      return;
+    }
+
+    const startAt = audioContext.currentTime;
+
+    // Three short alarm beeps (identical to Escape Ring).
+    for (let i = 0; i < 3; i++) {
+      const beepStart = startAt + i * 0.45;
+
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+
+      oscillator.type = 'square';
+      oscillator.frequency.setValueAtTime(880, beepStart);
+
+      gain.gain.setValueAtTime(0.0001, beepStart);
+      gain.gain.exponentialRampToValueAtTime(0.16, beepStart + 0.015);
+      gain.gain.setValueAtTime(0.16, beepStart + 0.25);
+      gain.gain.exponentialRampToValueAtTime(0.0001, beepStart + 0.32);
+
+      oscillator.connect(gain);
+      gain.connect(audioContext.destination);
+
+      oscillator.start(beepStart);
+      oscillator.stop(beepStart + 0.34);
+    }
+  }, []);
+
   const [phase, setPhase] = useState<Phase>('idle');
   const [settings, setSettings] = useState<ScissorSplitSettings>(DEFAULT_SETTINGS);
   const [showSettings, setShowSettings] = useState(true);
   const [ballCountLive, setBallCountLive] = useState(1);
+  const [generatedBallResult, setGeneratedBallResult] = useState<number | null>(null);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -255,6 +295,9 @@ export function ScissorSplitScreen({
     ballsRef.current = [makeIdleBall(s.ballColor)];
     ringAngleRef.current = 0;
     scissorAngleRef.current = 0;
+    timerEndAtRef.current = 0;
+    timerRemainingRef.current = 0;
+    setGeneratedBallResult(null);
     setBallCountLive(1);
     setPhase('idle');
     haptic('light');
@@ -278,8 +321,17 @@ export function ScissorSplitScreen({
     ringAngleRef.current = 0;
     scissorAngleRef.current = 0;
     setBallCountLive(1);
+    setGeneratedBallResult(null);
     setPhase('running');
     haptic('light');
+    // Initialize timer if enabled.
+    if (s.timerEnabled) {
+      timerEndAtRef.current = performance.now() + s.timerDurationSeconds * 1000;
+      timerRemainingRef.current = s.timerDurationSeconds;
+    } else {
+      timerEndAtRef.current = 0;
+      timerRemainingRef.current = 0;
+    }
     void ensureSoundAudio().then(() => playGameSound('start'));
   }, [ensureSoundAudio, playGameSound]);
 
@@ -289,6 +341,24 @@ export function ScissorSplitScreen({
 
   const update = useCallback((dt: number) => {
     const s = settingsRef.current;
+    // Timer countdown.
+    if (timerEndAtRef.current > 0) {
+      const remaining = Math.max(0, Math.ceil((timerEndAtRef.current - performance.now()) / 1000));
+      timerRemainingRef.current = remaining;
+      if (remaining <= 0) {
+        // Set to zero first so the alarm can only trigger once.
+        timerEndAtRef.current = 0;
+        phaseRef.current = 'finished';
+        setPhase('finished');
+        setGeneratedBallResult(ballsRef.current.length);
+        haptic('success');
+        if (s.soundEnabled) {
+          playTimerAlarm();
+        }
+        return;
+      }
+    }
+
     const balls = ballsRef.current;
     const container = containerRef.current;
     if (!container) return;
@@ -585,7 +655,7 @@ export function ScissorSplitScreen({
 
     ballsRef.current = next;
     setBallCountLive(next.length);
-  }, [playGameSound]);
+  }, [playGameSound, playTimerAlarm]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -663,6 +733,28 @@ export function ScissorSplitScreen({
     c.font = 'bold 14px system-ui, -apple-system, sans-serif';
     c.textAlign = 'center'; c.textBaseline = 'middle';
     c.fillText(`${activeBallCount}`, cx, Math.min(cy + ringRadius + 18, h - 10));
+
+    // Digital countdown timer.
+    if (phaseRef.current === 'running' && s.timerEnabled) {
+      const seconds = timerRemainingRef.current;
+      const minutes = Math.floor(seconds / 60);
+      const remainingSeconds = seconds % 60;
+      const digitalTime = `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
+
+      c.fillStyle =
+        seconds <= 5 ? '#fb7185' : '#22d3ee';
+      c.font = 'bold 24px monospace';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.shadowColor =
+        seconds <= 5 ? '#fb7185' : '#22d3ee';
+      c.shadowBlur = 14;
+      c.fillText(
+        digitalTime,
+        cx,
+        Math.min(cy + ringRadius + 52, h - 12),
+      );
+    }
   }, []);
 
   const loop = useCallback((timestamp: number) => {
@@ -718,7 +810,7 @@ export function ScissorSplitScreen({
     const cy = rect.height / 2;
     const dist = Math.hypot(x - cx, y - cy);
     if (dist <= 32) {
-      if (phaseRef.current === 'idle') {
+      if (phaseRef.current === 'idle' || phaseRef.current === 'finished') {
         startFromCenter();
       } else {
         stopToIdle();
@@ -888,6 +980,57 @@ export function ScissorSplitScreen({
               </button>
             </div>
           </div>
+
+          {settings.timerEnabled ? (
+            <div className="space-y-2 rounded-xl bg-navy/70 px-3 py-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs text-slate-400">Round duration</label>
+                <span className="text-xs font-bold text-white">
+                  {settings.timerDurationSeconds} seconds
+                </span>
+              </div>
+              <input
+                type="range"
+                min="1"
+                max="30"
+                step="1"
+                value={settings.timerDurationSeconds}
+                onChange={(e) =>
+                  handleSettingChange('timerDurationSeconds', parseInt(e.target.value, 10))
+                }
+                className="w-full"
+                aria-label="Timer duration in seconds"
+              />
+              <div className="flex justify-between text-[10px] text-slate-500">
+                <span>1 sec</span>
+                <span>30 sec</span>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs text-slate-400">Timer mode</label>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleSettingChange('timerEnabled', !settings.timerEnabled)
+              }
+              aria-pressed={settings.timerEnabled}
+              className={`rounded-xl px-3 py-1.5 text-xs font-bold active:scale-95 ${settings.timerEnabled ? 'bg-neon-cyan text-navy' : 'bg-slate-700 text-slate-200'}`}>
+              {settings.timerEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs text-slate-400">Balls</label>
+            </div>
+            <span className="text-sm font-bold text-neon-cyan">
+              {ballCountLive}
+            </span>
+          </div>
         </div>
       ) : null}
 
@@ -899,6 +1042,21 @@ export function ScissorSplitScreen({
             style={{ touchAction: 'none' }}
             onPointerDown={handleCanvasPointerDown}
           />
+          {phase === 'finished' && generatedBallResult !== null ? (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/55">
+              <div className="rounded-3xl border border-cyan-300/70 bg-slate-900/95 px-7 py-6 text-center shadow-2xl">
+                <div className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-300">
+                  Time's up!
+                </div>
+                <div className="mt-2 text-6xl font-black tabular-nums text-cyan-300 drop-shadow-[0_0_18px_rgba(34,211,238,0.9)]">
+                  {generatedBallResult.toLocaleString()}
+                </div>
+                <div className="mt-1 text-sm font-bold uppercase tracking-wider text-white">
+                  Balls
+                </div>
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>
