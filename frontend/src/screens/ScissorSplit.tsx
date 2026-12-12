@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WebAppContext } from '../telegram';
 import { haptic } from '../telegram';
 import { useAudioScope, unlockAudio, setMuted, playSound } from '../audio';
+import { distanceToSegment, evaluateBladeCut, getBladeSegments, type BladeSegment } from '../scissorsplitutil';
 
 type Phase = 'idle' | 'running' | 'finished';
 
@@ -13,7 +14,6 @@ type Ball = {
   color: string;
   cutCooldown: number;
   trapTime: number;
-  pendingCutContact?: { pair: number; bladeIndex: 0 | 1; age: number; x: number; y: number; angle: number };
 };
 
 type ScissorSplitSettings = {
@@ -50,7 +50,6 @@ const DEFAULT_SETTINGS: ScissorSplitSettings = {
 const COLOR_PRESETS = ['#22d3ee', '#8b5cf6', '#e879f9', '#fbbf24', '#34d399', '#f87171', '#ffffff', '#f472b6'];
 const MAX_BALLS = 5000;
 const CUT_COOLDOWN_SECONDS = 0.08;
-const PENDING_CUT_WINDOW_SECONDS = 0.16;
 
 // ---------- Utility functions ----------
 
@@ -58,37 +57,7 @@ function makeIdleBall(color: string): Ball {
   return { x: 0, y: 0, vx: 0, vy: 0, color, cutCooldown: 0, trapTime: 0 };
 }
 
-// ---------- Counter-rotating scissor geometry ----------
-
-type BladeSegment = { ax: number; ay: number; bx: number; by: number; angle: number; omega: number };
-
-function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lengthSq = dx * dx + dy * dy;
-  const t = lengthSq > 1e-9 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSq)) : 0;
-  const qx = ax + t * dx;
-  const qy = ay + t * dy;
-  return { distance: Math.hypot(px - qx, py - qy), x: qx, y: qy };
-}
-
-function getBladeSegments(angle: number, count: number, length: number, angularSpeed = 1): BladeSegment[] {
-  const segments: BladeSegment[] = [];
-  const safeCount = Math.max(1, Math.min(12, Math.floor(count)));
-  // Each scissor is a pair of separate pivoted blades (rays), not two
-  // diameter lines. The first blade rotates clockwise and the second counter-clockwise.
-  for (let i = 0; i < safeCount; i++) {
-    const phase = (Math.PI * i) / safeCount;
-    const a1 = phase + angle;
-    const a2 = phase - angle;
-    for (const [a, omega] of [[a1, angularSpeed], [a2, -angularSpeed]] as const) {
-      const dx = Math.cos(a) * length;
-      const dy = Math.sin(a) * length;
-      segments.push({ ax: 0, ay: 0, bx: dx, by: dy, angle: a, omega });
-    }
-  }
-  return segments;
-}
+// ---------- Metal blade drawing ----------
 
 function drawMetalBlade(ctx: CanvasRenderingContext2D, blade: BladeSegment, thickness: number) {
   const { ax, ay, bx, by } = blade;
@@ -405,19 +374,11 @@ export function ScissorSplitScreen({
       let trapAt: { x: number; y: number; t: number } | null = null;
       let trappedThisFrame = false;
 
-      // Sweep the ball against the moving blade capsules. A split is triggered
-      // when the ball's swept path contacts BOTH blades of the SAME pair during
-      // this frame. The contacts do not need to occur at the exact same sample:
-      // that was causing most visible near-misses in gameplay.
-      if (ball.pendingCutContact) {
-        ball.pendingCutContact.age -= simDt;
-        if (ball.pendingCutContact.age <= 0) ball.pendingCutContact = undefined;
-      }
-      const pairContacts = new Map<number, {
-        a?: { x: number; y: number; blade: BladeSegment; t: number };
-        b?: { x: number; y: number; blade: BladeSegment; t: number };
-      }>();
-
+      // Sweep the ball against the moving blade capsules. A ball splits
+      // ONLY in the cutting zone: the same sample must touch BOTH blades
+      // of one pair, with the contact outside the pivot hub and inside
+      // the blade tips (evaluateBladeCut). Touching one blade — including
+      // the pivot or an outer blade — only bounces the ball off.
       for (let sample = 1; sample <= samples && !cutAt; sample++) {
         const t = sample / samples;
         const px = prevX + dx * t;
@@ -430,13 +391,18 @@ export function ScissorSplitScreen({
           const bladeB = blades[pair + 1];
           if (!bladeA || !bladeB) continue;
 
-          const hitA = distanceToSegment(px, py, bladeA.ax, bladeA.ay, bladeA.bx, bladeA.by);
-          const hitB = distanceToSegment(px, py, bladeB.ax, bladeB.ay, bladeB.bx, bladeB.by);
-          const touchesA = hitA.distance <= contactLimit;
-          const touchesB = hitB.distance <= contactLimit;
+          const evaluation = evaluateBladeCut(px, py, bladeA, bladeB, {
+            ballRadius,
+            bladeHalfWidth,
+            bladeThickness: s.bladeThickness,
+            bladeLength,
+          });
+          const { hitA, hitB, touchesA, touchesB } = evaluation;
 
           // Either blade is a solid obstacle, even when the other blade is
           // nowhere near the ball. Preserve the first contact for rebound.
+          // Touching a blade near the pivot is a plain bounce on the hub
+          // side, never a cut (see evaluateBladeCut's hub exclusion).
           const candidates = [
             touchesA ? { blade: bladeA, hit: hitA } : null,
             touchesB ? { blade: bladeB, hit: hitB } : null,
@@ -449,37 +415,17 @@ export function ScissorSplitScreen({
             };
           }
 
-          if (ball.cutCooldown <= 0 && (touchesA || touchesB)) {
-            const contacts = pairContacts.get(pair) ?? {};
-            if (touchesA && !contacts.a) contacts.a = { x: px, y: py, blade: bladeA, t };
-            if (touchesB && !contacts.b) contacts.b = { x: px, y: py, blade: bladeB, t };
-            pairContacts.set(pair, contacts);
-
-            // A contact can begin in one animation frame and reach the other
-            // blade in the next. Retain that first contact briefly instead of
-            // forgetting it at the end of every frame.
-            const pending = ball.pendingCutContact;
-            const touchesOppositePendingBlade = pending && pending.pair === pair &&
-              ((pending.bladeIndex === 0 && touchesB) || (pending.bladeIndex === 1 && touchesA));
-            if (contacts.a && contacts.b) {
-              const cutX = (contacts.a.x + contacts.b.x) / 2;
-              const cutY = (contacts.a.y + contacts.b.y) / 2;
-              cutAt = { x: cutX, y: cutY, bladeA: contacts.a.blade, bladeB: contacts.b.blade, t: Math.max(contacts.a.t, contacts.b.t) };
-            } else if (touchesOppositePendingBlade && pending) {
-              const firstBlade = pending.bladeIndex === 0 ? bladeA : bladeB;
-              const secondBlade = pending.bladeIndex === 0 ? bladeB : bladeA;
-              cutAt = { x: (pending.x + px) / 2, y: (pending.y + py) / 2, bladeA: firstBlade, bladeB: secondBlade, t };
-            }
-            if (cutAt) {
-              ball.pendingCutContact = undefined;
-              trappedThisFrame = true;
-              trapAt = { x: cutAt.x, y: cutAt.y, t };
-              break;
-            }
-            if (!ball.pendingCutContact) {
-              if (touchesA) ball.pendingCutContact = { pair, bladeIndex: 0, age: PENDING_CUT_WINDOW_SECONDS, x: px, y: py, angle: bladeA.angle };
-              else if (touchesB) ball.pendingCutContact = { pair, bladeIndex: 1, age: PENDING_CUT_WINDOW_SECONDS, x: px, y: py, angle: bladeB.angle };
-            }
+          if (ball.cutCooldown <= 0 && evaluation.isCut) {
+            cutAt = {
+              x: (hitA.x + hitB.x) / 2,
+              y: (hitA.y + hitB.y) / 2,
+              bladeA,
+              bladeB,
+              t,
+            };
+            trappedThisFrame = true;
+            trapAt = { x: cutAt.x, y: cutAt.y, t };
+            break;
           }
         }
       }

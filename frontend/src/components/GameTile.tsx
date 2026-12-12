@@ -125,6 +125,17 @@ function EscapeTheRingIcon({ className }: IconProps) {
   );
 }
 
+function CrushMasterIcon({ className }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M3 3h6M3 9h6M3 15h6"/>
+      <path d="M18 18l6-6M18 12l6-6M18 6l6-6"/>
+      <circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+    </svg>
+  );
+}
+
 
 function ScissorsIcon({ className }: IconProps) {
   return (
@@ -147,6 +158,7 @@ const GAME_ICONS: Record<string, React.ComponentType<IconProps>> = {
   focus_rush: FocusRushIcon,
   paint_mix: PaintMixIcon,
   escape_the_ring: EscapeTheRingIcon,
+  crush_master: CrushMasterIcon,
 };
 
 function DefaultIcon({ className }: IconProps) {

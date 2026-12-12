@@ -531,6 +531,7 @@ export default function App() {
         route.gameId !== 'paint_mix' &&
         route.gameId !== 'escape_the_ring' &&
         route.gameId !== 'scissor_split' &&
+        route.gameId !== 'crush_master' &&
         (
           <PlayScreen
             ctx={ctx}

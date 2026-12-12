@@ -123,6 +123,7 @@ export function gameTitle(gameType: string): string {
   if (gameType === 'maze_race') return 'Maze Race';
   if (gameType === 'focus_rush') return 'Focus Rush';
   if (gameType === 'paint_mix') return 'Paint Mix';
+  if (gameType === 'crush_master') return 'Crush Master';
   if (gameType === 'escape_the_ring') return 'Escape the Ring';
   return 'Past game';
 }
@@ -147,6 +148,7 @@ export function resumeHint(game: {
   if (game.game_type === 'perfect_second')
     return game.target_ms !== undefined ? `🎯 ${formatSeconds(game.target_ms, game.difficulty ?? 'hard')}` : '🎯 ready';
   if (game.game_type === 'paint_mix') return '🎨 studio';
+  if (game.game_type === 'crush_master') return '🔨 crush';
   if (game.game_type === 'escape_the_ring') return '⭕ ring';
   return `${game.attempts_left ?? '?'} left`;
 }

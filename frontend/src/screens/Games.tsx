@@ -46,7 +46,18 @@ export function GamesScreen({
     setError('');
     api
       .games(ctx.initData)
-      .then((r) => setGames(r.games))
+      .then((r) => {
+        // Register client-side games that exist in screens but aren't yet in the catalog
+        const clientGames: GameInfo[] = r.games;
+        const crushMaster: GameInfo = {
+          id: 'crush_master',
+          title: 'Crush Master',
+          description: 'Press CRUSH to flatten objects. Chain combos to multiply your score.',
+          playable: true,
+          difficulties: [],
+        };
+        setGames(clientGames.some((g) => g.id === crushMaster.id) ? clientGames : [...clientGames, crushMaster]);
+      })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
   }, [ctx.initData]);
@@ -62,6 +73,12 @@ export function GamesScreen({
     setStartError('');
     try {
       playSound('start');
+      // Crush Master is a client-only game (no server session): open it directly.
+      if (selected.id === 'crush_master') {
+        haptic('success');
+        onStart(selected.id, 'local-crush-master');
+        return;
+      }
       const state = await api.start(ctx.initData, selected.id, difficulty);
       haptic('success');
       onStart(selected.id, state.session_id);
@@ -225,6 +242,7 @@ function GameDetailsPanel({
                 word_puzzle: '🔤',
                 focus_rush: '🎯',
                 paint_mix: '🖌️',
+                crush_master: '🔨',
                 escape_the_ring: '⭕',
               } as Record<string, string>)[game.id] ?? '🎲'}
             </span>
