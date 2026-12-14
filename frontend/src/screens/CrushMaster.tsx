@@ -193,11 +193,17 @@ export function CrushMasterScreen({ onExit }: { onExit: () => void }) {
     let retractAt: number | null = null;
     startRef.current = performance.now();
     playSound('hydraulicMotor');
+    let lastMotorSound = startRef.current;
     let lastT = performance.now();
     let lastStress = 0;
 
     const loop = (now: number) => {
       if (!document.contains(canvasRef.current)) return;
+      // Audio-only repetition: the press motor remains audible during the existing run.
+      if (now - lastMotorSound >= 720) {
+        playSound('hydraulicMotor');
+        lastMotorSound = now;
+      }
       const dt = Math.min(50, Math.max(0, now - lastT));
       lastT = now;
       stepParticles(particlesRef.current, dt / 1000);
@@ -673,12 +679,104 @@ function drawObject(
       break;
     }
     case 'elastic-rebound': {
-      body();
+      // Keep the existing ellipse/deformation geometry; add material-specific surface detail.
+      ctx.save();
       ctx.beginPath();
       ctx.ellipse(cx, top + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.45)';
-      ctx.beginPath(); ctx.arc(left + w * 0.32, top + h * 0.3, Math.max(2, w * 0.1), 0, Math.PI * 2); ctx.fill();
+      ctx.clip();
+
+      const ballGradient = ctx.createRadialGradient(
+        cx - w * 0.22, top + h * 0.22, Math.max(2, w * 0.025),
+        cx, top + h * 0.52, Math.max(w, h) * 0.72,
+      );
+      if (cfg.id === 'basketball') {
+        ballGradient.addColorStop(0, '#ffad45');
+        ballGradient.addColorStop(0.48, '#e8751b');
+        ballGradient.addColorStop(1, '#8e3510');
+      } else if (cfg.id === 'tennisBall') {
+        ballGradient.addColorStop(0, '#eaff83');
+        ballGradient.addColorStop(0.55, '#b6d934');
+        ballGradient.addColorStop(1, '#627f19');
+      } else {
+        ballGradient.addColorStop(0, cfg.accentColor);
+        ballGradient.addColorStop(0.6, cfg.color);
+        ballGradient.addColorStop(1, '#451b1b');
+      }
+      ctx.fillStyle = ballGradient;
+      ctx.fillRect(left, top, w, h);
+
+      if (cfg.id === 'basketball') {
+        // Fine pebble grain, placed deterministically so it does not shimmer between frames.
+        for (let row = 0; row < 13; row++) {
+          for (let col = 0; col < 15; col++) {
+            const px = left + w * (0.045 + col * 0.065) + (row % 2) * 2;
+            const py = top + h * (0.045 + row * 0.075);
+            const radius = 0.65 + ((row * 7 + col * 3) % 3) * 0.22;
+            ctx.fillStyle = (row + col) % 2 ? 'rgba(83,34,12,0.22)' : 'rgba(255,190,104,0.20)';
+            ctx.beginPath(); ctx.arc(px, py, radius, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+        // The familiar recessed black channels, curved over the spherical surface.
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#24170f';
+        ctx.lineWidth = Math.max(3.5, w * 0.026);
+        ctx.beginPath();
+        ctx.moveTo(cx - w * 0.49, top + h * 0.50);
+        ctx.bezierCurveTo(cx - w * 0.18, top + h * 0.35, cx + w * 0.18, top + h * 0.65, cx + w * 0.49, top + h * 0.50);
+        ctx.moveTo(cx, top + h * 0.01);
+        ctx.bezierCurveTo(cx - w * 0.22, top + h * 0.27, cx - w * 0.22, top + h * 0.73, cx, top + h * 0.99);
+        ctx.moveTo(cx, top + h * 0.01);
+        ctx.bezierCurveTo(cx + w * 0.22, top + h * 0.27, cx + w * 0.22, top + h * 0.73, cx, top + h * 0.99);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,190,120,0.28)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else if (cfg.id === 'tennisBall') {
+        // Felt nap: fine short fibers with restrained light/dark variation.
+        for (let row = 0; row < 17; row++) {
+          for (let col = 0; col < 19; col++) {
+            const px = left + w * (0.025 + col * 0.052) + (row % 2) * 1.2;
+            const py = top + h * (0.025 + row * 0.058);
+            const shade = (row * 11 + col * 5) % 4;
+            ctx.strokeStyle = shade === 0 ? 'rgba(255,255,210,0.30)' : 'rgba(69,91,20,0.16)';
+            ctx.lineWidth = 0.65;
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(px + 1.1, py - 1.5);
+            ctx.stroke();
+          }
+        }
+        // Two curved white felt seams, with a soft dark edge for depth.
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(45,59,16,0.5)';
+        ctx.lineWidth = Math.max(5, w * 0.052);
+        ctx.beginPath();
+        ctx.moveTo(left + w * 0.08, top + h * 0.12);
+        ctx.bezierCurveTo(left + w * 0.77, top + h * 0.18, left + w * 0.20, top + h * 0.82, left + w * 0.92, top + h * 0.88);
+        ctx.moveTo(left + w * 0.92, top + h * 0.12);
+        ctx.bezierCurveTo(left + w * 0.23, top + h * 0.18, left + w * 0.80, top + h * 0.82, left + w * 0.08, top + h * 0.88);
+        ctx.stroke();
+        ctx.strokeStyle = '#f7f6df';
+        ctx.lineWidth = Math.max(3, w * 0.035);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = 'rgba(255,255,255,0.30)';
+        ctx.beginPath(); ctx.ellipse(left + w * 0.31, top + h * 0.28, w * 0.12, h * 0.08, -0.5, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Soft specular reflection over the curved surface.
+      const sheen = ctx.createLinearGradient(left, top, left + w, top + h);
+      sheen.addColorStop(0, 'rgba(255,255,255,0.22)');
+      sheen.addColorStop(0.42, 'rgba(255,255,255,0.02)');
+      sheen.addColorStop(1, 'rgba(0,0,0,0.24)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(left, top, w, h);
+      ctx.restore();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(0,0,0,0.48)';
+      ctx.beginPath(); ctx.ellipse(cx, top + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); ctx.stroke();
       break;
     }
     case 'buckle-dent': {
@@ -698,21 +796,118 @@ function drawObject(
       break;
     }
     case 'crease-flatten': {
-      body();
-      ctx.fillRect(left, top, w, h);
-      ctx.strokeRect(left, top, w, h);
-      ctx.strokeStyle = 'rgba(71,85,105,0.8)';
-      ctx.lineWidth = 1.5;
-      const rows = 3;
-      for (let i = 1; i <= rows; i++) {
-        const y = top + (h / (rows + 1)) * i;
-        ctx.beginPath();
-        ctx.moveTo(left, y);
-        for (let x = left; x <= left + w; x += w / 6) {
-          ctx.lineTo(x + w / 12, y + (i % 2 ? -4 : 4) * def.creaseAmount);
-          ctx.lineTo(x + w / 6, y);
+      if (cfg.id === 'sodaCan') {
+        // Printed aluminium can: rounded cylindrical wall, rolled rims and a real pull tab.
+        const radius = Math.min(10, Math.max(3, w * 0.14));
+        const shell = ctx.createLinearGradient(left, 0, left + w, 0);
+        shell.addColorStop(0, '#53616b');
+        shell.addColorStop(0.10, '#c7d0d5');
+        shell.addColorStop(0.28, '#f4f6f7');
+        shell.addColorStop(0.52, '#aeb9c0');
+        shell.addColorStop(0.78, '#f1f4f5');
+        shell.addColorStop(0.94, '#87949d');
+        shell.addColorStop(1, '#45515b');
+        roundRect(ctx, left, top, w, h, radius);
+        ctx.fillStyle = shell;
+        ctx.fill();
+        ctx.save();
+        roundRect(ctx, left + 1, top + 1, Math.max(1, w - 2), Math.max(1, h - 2), radius);
+        ctx.clip();
+
+        // Red printed wrap label, leaving the aluminium shoulder and base visible.
+        const labelTop = top + h * 0.17;
+        const labelBottom = top + h * 0.86;
+        const label = ctx.createLinearGradient(left, labelTop, left + w, labelTop);
+        label.addColorStop(0, '#741b20');
+        label.addColorStop(0.22, '#d52c35');
+        label.addColorStop(0.5, '#f0444c');
+        label.addColorStop(0.82, '#c51f2b');
+        label.addColorStop(1, '#68171d');
+        ctx.fillStyle = label;
+        ctx.fillRect(left, labelTop, w, Math.max(1, labelBottom - labelTop));
+
+        // Fine printed bands and a subtle vertical aluminium reflection.
+        ctx.fillStyle = 'rgba(255,255,255,0.22)';
+        ctx.fillRect(left + w * 0.13, labelTop, Math.max(1, w * 0.035), labelBottom - labelTop);
+        ctx.fillStyle = 'rgba(50,0,0,0.18)';
+        ctx.fillRect(left + w * 0.84, labelTop, Math.max(1, w * 0.035), labelBottom - labelTop);
+        ctx.strokeStyle = 'rgba(255,255,255,0.30)';
+        ctx.lineWidth = 1;
+        for (let i = 0; i < 4; i++) {
+          const y = labelTop + (labelBottom - labelTop) * (0.18 + i * 0.19);
+          ctx.beginPath(); ctx.moveTo(left + 3, y); ctx.lineTo(left + w - 3, y + (i % 2 ? 1 : -1)); ctx.stroke();
         }
-        ctx.stroke();
+        if (h > 28 && w > 35) {
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = `900 ${Math.max(8, Math.min(15, w * 0.22))}px Arial, sans-serif`;
+          ctx.fillStyle = 'rgba(255,255,255,0.94)';
+          ctx.shadowColor = 'rgba(40,0,0,0.35)';
+          ctx.shadowBlur = 2;
+          ctx.fillText('SODA', cx, labelTop + (labelBottom - labelTop) * 0.47, w * 0.82);
+          ctx.shadowBlur = 0;
+          ctx.font = `700 ${Math.max(4, Math.min(6, w * 0.09))}px Arial, sans-serif`;
+          ctx.fillStyle = 'rgba(255,255,255,0.82)';
+          ctx.fillText('CLASSIC DRINK', cx, labelTop + (labelBottom - labelTop) * 0.70, w * 0.82);
+        }
+        ctx.restore();
+
+        // Rolled aluminium top/bottom rims and the recessed lid with pull tab.
+        const rimH = Math.max(3, Math.min(7, h * 0.07));
+        const rimGrad = ctx.createLinearGradient(0, top, 0, top + rimH);
+        rimGrad.addColorStop(0, '#f8fafc'); rimGrad.addColorStop(0.45, '#8b969e'); rimGrad.addColorStop(1, '#e2e8ec');
+        ctx.fillStyle = rimGrad;
+        ctx.beginPath(); ctx.ellipse(cx, top + rimH * 0.55, w * 0.47, rimH * 0.48, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(40,50,58,0.75)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.ellipse(cx, top + rimH * 0.55, w * 0.43, rimH * 0.32, 0, 0, Math.PI * 2); ctx.stroke();
+        if (h > 34) {
+          ctx.fillStyle = '#9ca8af';
+          ctx.beginPath(); ctx.ellipse(cx, top + rimH * 0.48, w * 0.13, rimH * 0.23, -0.18, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#5b6871'; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.ellipse(cx + w * 0.015, top + rimH * 0.43, w * 0.07, rimH * 0.12, -0.18, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(240,246,250,0.72)';
+        ctx.beginPath(); ctx.ellipse(cx, floorY - rimH * 0.45, w * 0.45, rimH * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(50,60,68,0.8)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.ellipse(cx, floorY - rimH * 0.45, w * 0.43, rimH * 0.30, 0, 0, Math.PI * 2); ctx.stroke();
+
+        // Deformation creases remain driven by the existing creaseAmount only.
+        if (def.creaseAmount > 0.02) {
+          ctx.strokeStyle = `rgba(48,28,25,${0.18 + def.creaseAmount * 0.52})`;
+          ctx.lineWidth = 1.4 + def.creaseAmount;
+          for (let i = 0; i < 4; i++) {
+            const y = top + h * (0.25 + i * 0.13);
+            ctx.beginPath();
+            ctx.moveTo(left + w * 0.08, y);
+            ctx.lineTo(left + w * 0.35, y + (i % 2 ? 3 : -3) * def.creaseAmount);
+            ctx.lineTo(left + w * 0.62, y - (i % 2 ? 2 : -2) * def.creaseAmount);
+            ctx.lineTo(left + w * 0.92, y + 2 * def.creaseAmount);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = `rgba(255,255,255,${0.18 + def.creaseAmount * 0.28})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(left + w * 0.2, top + h * 0.42); ctx.lineTo(left + w * 0.78, top + h * 0.47); ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(35,45,52,0.75)';
+        ctx.lineWidth = 1.2;
+        roundRect(ctx, left, top, w, h, radius); ctx.stroke();
+      } else {
+        body();
+        ctx.fillRect(left, top, w, h);
+        ctx.strokeRect(left, top, w, h);
+        ctx.strokeStyle = 'rgba(71,85,105,0.8)';
+        ctx.lineWidth = 1.5;
+        const rows = 3;
+        for (let i = 1; i <= rows; i++) {
+          const y = top + (h / (rows + 1)) * i;
+          ctx.beginPath();
+          ctx.moveTo(left, y);
+          for (let x = left; x <= left + w; x += w / 6) {
+            ctx.lineTo(x + w / 12, y + (i % 2 ? -4 : 4) * def.creaseAmount);
+            ctx.lineTo(x + w / 6, y);
+          }
+          ctx.stroke();
+        }
       }
       break;
     }

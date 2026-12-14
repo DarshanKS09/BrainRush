@@ -22,6 +22,9 @@ export type SoundName =
   | 'metallicTap'
   | 'hydraulicMotor'
   | 'pressContact'
+  | 'basketballCompress'
+  | 'tennisFelt'
+  | 'sodaCanCrush'
   | 'rubberSquish'
   | 'plasticCrack'
   | 'glassBreak'
@@ -114,15 +117,74 @@ export const SOUNDS: Record<SoundName, SoundSpec> = {
     minGapMs: 10,
   },
   hydraulicMotor: {
-    tones: [{ freq: 200, dur: 0.5, type: 'sine', gain: 0.3 }],
-    level: 0.5,
-    minGapMs: 200,
+    // Low pump rumble + higher mechanical whine + filtered hydraulic hiss.
+    tones: [
+      { freq: 74, to: 62, dur: 0.68, type: 'sawtooth', gain: 0.32 },
+      { freq: 148, to: 124, dur: 0.68, type: 'triangle', gain: 0.20 },
+      { freq: 310, to: 270, dur: 0.58, type: 'sine', gain: 0.10, delay: 0.04 },
+    ],
+    noises: [
+      { dur: 0.62, gain: 0.15, filter: 520, q: 0.65 },
+      { dur: 0.22, gain: 0.07, filter: 1750, q: 0.9, delay: 0.12 },
+    ],
+    level: 0.48,
+    minGapMs: 560,
   },
   pressContact: {
-    tones: [{ freq: 880, dur: 0.05, type: 'square', gain: 0.6 }],
-    noises: [{ dur: 0.08, gain: 0.3, filter: 1200, q: 1.4 }],
-    level: 0.6,
-    minGapMs: 50,
+    // A low mechanical thump with a short steel-on-steel clunk.
+    tones: [
+      { freq: 92, to: 48, dur: 0.24, type: 'sine', gain: 0.72 },
+      { freq: 430, to: 185, dur: 0.12, type: 'triangle', gain: 0.30, delay: 0.015 },
+      { freq: 1180, to: 620, dur: 0.055, type: 'sine', gain: 0.12, delay: 0.025 },
+    ],
+    noises: [
+      { dur: 0.16, gain: 0.38, filter: 760, q: 0.8 },
+      { dur: 0.055, gain: 0.18, filter: 2600, q: 1.2, delay: 0.025 },
+    ],
+    level: 0.62,
+    minGapMs: 160,
+  },
+  basketballCompress: {
+    // Air-filled rubber: deep flex, tacky surface friction and a short air release.
+    tones: [
+      { freq: 118, to: 72, dur: 0.34, type: 'triangle', gain: 0.52 },
+      { freq: 54, to: 42, dur: 0.28, type: 'sine', gain: 0.28, delay: 0.025 },
+      { freq: 245, to: 175, dur: 0.18, type: 'sine', gain: 0.14, delay: 0.05 },
+    ],
+    noises: [
+      { dur: 0.25, gain: 0.22, filter: 230, q: 0.7 },
+      { dur: 0.12, gain: 0.10, filter: 1050, q: 1.0, delay: 0.08 },
+    ],
+    level: 0.52,
+    minGapMs: 420,
+  },
+  tennisFelt: {
+    // Soft felt friction over a compressed rubber core; deliberately quieter than metal.
+    tones: [
+      { freq: 168, to: 105, dur: 0.24, type: 'triangle', gain: 0.38 },
+      { freq: 92, to: 68, dur: 0.18, type: 'sine', gain: 0.20, delay: 0.035 },
+    ],
+    noises: [
+      { dur: 0.30, gain: 0.24, filter: 620, q: 0.55 },
+      { dur: 0.12, gain: 0.09, filter: 1850, q: 1.1, delay: 0.08 },
+    ],
+    level: 0.43,
+    minGapMs: 420,
+  },
+  sodaCanCrush: {
+    // Thin aluminium wall: sharp crinkle over hollow metallic resonance.
+    tones: [
+      { freq: 255, to: 118, dur: 0.32, type: 'sawtooth', gain: 0.30 },
+      { freq: 720, to: 330, dur: 0.19, type: 'triangle', gain: 0.24, delay: 0.015 },
+      { freq: 112, to: 76, dur: 0.28, type: 'sine', gain: 0.28, delay: 0.03 },
+    ],
+    noises: [
+      { dur: 0.34, gain: 0.32, filter: 2350, q: 1.1 },
+      { dur: 0.24, gain: 0.20, filter: 760, q: 0.7, delay: 0.035 },
+      { dur: 0.09, gain: 0.12, filter: 4200, q: 1.4, delay: 0.12 },
+    ],
+    level: 0.56,
+    minGapMs: 420,
   },
   rubberSquish: {
     tones: [{ freq: 150, to: 80, dur: 0.2, type: 'triangle', gain: 0.4 }],
