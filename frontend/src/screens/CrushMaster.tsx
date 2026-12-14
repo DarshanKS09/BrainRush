@@ -1,31 +1,101 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { playSound, useAudioScope, setMuted, isMuted, unlockAudio } from '../audio';
+import type { SoundName } from '../audio/audioConfig';
 import { OBJECT_CONFIGS, OBJECT_ORDER, type ObjectType, type ObjectConfig } from '../games/crush-master/crushMaster.types';
 import {
   computeDeformation,
+  pressureAt,
   spawnFragments,
   spawnParticles,
   stepFragments,
   stepParticles,
   clamp01,
   lerp,
+  drawPressureGraph,
+
   type Fragment,
   type Particle,
 } from '../games/crush-master/crushAnimations';
 
 type Phase = 'ready' | 'descending' | 'crushing' | 'holding' | 'retracting' | 'done';
 
-const DESCEND_MS = 600;
 const HOLD_MS = 400;
-const RETRACT_MS = 800;
+const MAX_SAMPLES = 180;
+
+const GLASS_LIKE = new Set(['shatter', 'marble-shatter', 'mug-shatter']);
+
+/** Slow start, steady middle, gentle stop. Input and output are 0..1. */
+function smoothstep(t: number): number {
+  const x = clamp01(t);
+  return x * x * (3 - 2 * x);
+}
+
+interface StageGeom { floorY: number; objTop: number; raisedBottom: number; }
+
+/** Real plate geometry for a canvas height H and an undeformed object height. */
+function stageGeometry(H: number, objH: number): StageGeom {
+  const floorY = H * 0.84;
+  const objTop = floorY - objH;
+  const topY = H * 0.06;
+  const travel = Math.min(260, Math.max(150, H * 0.34));
+  let raisedBottom = objTop - travel;
+  const minRaised = topY + 124;
+  if (raisedBottom < minRaised) raisedBottom = minRaised;
+  if (raisedBottom > objTop - 40) raisedBottom = objTop - 40;
+  return { floorY, objTop, raisedBottom };
+}
+
+/** Downward travel time from the travel distance: about 1.5-2.5 seconds. */
+function descendDurationMs(distancePx: number): number {
+  return Math.min(2500, Math.max(1500, Math.round((Math.max(0, distancePx) / 70) * 1000)));
+}
+
+/** Upward return time from the distance the plate must climb back. */
+function retractDurationMs(distancePx: number): number {
+  return Math.min(1800, Math.max(900, Math.round((Math.max(0, distancePx) / 95) * 1000)));
+}
+
+function fmt(v: number): string { return v.toFixed(1).padStart(5, '0'); }
+
+function breakSound(cfg: ObjectConfig): SoundName {
+  switch (cfg.behaviour) {
+    case 'shatter': case 'marble-shatter': case 'mug-shatter': return 'glassBreak';
+    case 'crack-split': case 'concrete-crack': case 'pencil-crack': return 'blocked';
+    case 'egg-crack': case 'chocolate-snap': return 'plasticCrack';
+    default: return cfg.soundName;
+  }
+}
+
+function fragCount(cfg: ObjectConfig): number {
+  if (cfg.behaviour === 'marble-shatter') return 20;
+  if (cfg.behaviour === 'shatter' || cfg.behaviour === 'mug-shatter') return 26;
+  if (cfg.behaviour === 'concrete-crack') return 16;
+  if (cfg.behaviour === 'crack-split') return 10;
+  if (cfg.behaviour === 'pencil-crack') return 8;
+  return 12;
+}
 
 const DIMS: Record<ObjectType, { w: number; h: number }> = {
   slime: { w: 110, h: 70 },
+  tennisBall: { w: 106, h: 82 },
   rubberBall: { w: 100, h: 100 },
+  rubberDuck: { w: 92, h: 72 },
+  basketball: { w: 200, h: 220 },
   plasticBottle: { w: 64, h: 140 },
+  plasticToy: { w: 82, h: 96 },
   aluminiumCan: { w: 72, h: 120 },
-  woodenBlock: { w: 110, h: 80 },
+  sodaCan: { w: 65, h: 123 },
   glassBottle: { w: 64, h: 140 },
+  glassMarble: { w: 28, h: 28 },
+  woodenBlock: { w: 110, h: 80 },
+  woodenPencil: { w: 62, h: 14 },
+  ceramicMug: { w: 84, h: 96 },
+  cardboardBox: { w: 98, h: 64 },
+  egg: { w: 48, h: 54 },
+  sponge: { w: 74, h: 28 },
+  chocolateBar: { w: 78, h: 22 },
+  steelPipe: { w: 96, h: 96 },
+  concreteBlock: { w: 110, h: 110 },
   metalBlock: { w: 120, h: 85 },
 };
 
@@ -45,7 +115,11 @@ export function CrushMasterScreen({ onExit }: { onExit: () => void }) {
   const rafRef = useRef<number | null>(null);
   const startRef = useRef(0);
   const brokeRef = useRef(false);
-  const contactSoundRef = useRef(false);
+  const contactDoneRef = useRef(false);
+  const stressLastRef = useRef(0);
+  const dimsRef = useRef(DIMS.slime);
+  const runningRef = useRef(false);
+  const cfgRef = useRef<ObjectConfig>(OBJECT_CONFIGS.slime);
   const fragmentsRef = useRef<Fragment[]>([]);
   const particlesRef = useRef<Particle[]>([]);
 
@@ -54,13 +128,23 @@ export function CrushMasterScreen({ onExit }: { onExit: () => void }) {
   const [phase, setPhase] = useState<Phase>('ready');
   const [progress, setProgress] = useState(0);
   const [retractProgress, setRetractProgress] = useState(0);
+  const [descend, setDescend] = useState(0);
+  const [peakMPa, setPeakMPa] = useState(0);
+  const [graph, setGraph] = useState<number[]>([]);
   const [muted, setMutedState] = useState(() => isMuted());
 
   const cfg: ObjectConfig = OBJECT_CONFIGS[selected];
+  cfgRef.current = cfg;
   const dims = DIMS[selected];
-  const deformation = computeDeformation(cfg, progress, phase === 'done' || phase === 'retracting' ? retractProgress : 0);
+  dimsRef.current = dims;
+  const inCrush = phase === 'crushing' || phase === 'holding';
+  const deformation = computeDeformation(cfg, inCrush || progress > 0 ? progress : 0, phase === 'retracting' || phase === 'done' ? retractProgress : 0);
+  const pressureNow = phase === 'descending' || phase === 'ready' ? 0 : deformation.pressureMPa;
+  const shownPressure = phase === 'done' ? deformation.pressureMPa : pressureNow;
+  const shownPeak = phase === 'done' ? Math.max(peakMPa, deformation.peakPressureMPa) : deformation.peakPressureMPa;
 
   const cancelLoop = useCallback(() => {
+    runningRef.current = false;
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -72,81 +156,126 @@ export function CrushMasterScreen({ onExit }: { onExit: () => void }) {
   const resetRun = useCallback(() => {
     cancelLoop();
     brokeRef.current = false;
-    contactSoundRef.current = false;
+    contactDoneRef.current = false;
+    stressLastRef.current = 0;
     fragmentsRef.current = [];
     particlesRef.current = [];
     setProgress(0);
     setRetractProgress(0);
+    setDescend(0);
     setPhase('ready');
+    setPeakMPa(0);
+    setGraph([]);
   }, [cancelLoop]);
 
   const startCrush = useCallback(() => {
-    if (showMenu || phase !== 'ready') return;
+    if (showMenu || phase !== 'ready' || runningRef.current) return;
     unlockAudio();
     cancelLoop();
     brokeRef.current = false;
-    contactSoundRef.current = false;
+    contactDoneRef.current = false;
+    stressLastRef.current = 0;
     fragmentsRef.current = [];
     particlesRef.current = [];
     setProgress(0);
     setRetractProgress(0);
+    setDescend(0);
     setPhase('descending');
+    setPeakMPa(0);
+    setGraph([]);
+    runningRef.current = true;
+    const canvasH = Math.max(340, canvasRef.current?.getBoundingClientRect().height || 0);
+    const geom = stageGeometry(canvasH, dimsRef.current.h);
+    const descendMs = descendDurationMs(geom.objTop - geom.raisedBottom);
+    const cfgNow = cfgRef.current;
+    const crushMs = cfgNow.crushDurationSec * 1000;
+    let retractMs = 1200;
+    let retractAt: number | null = null;
     startRef.current = performance.now();
     playSound('hydraulicMotor');
-
-    const crushMs = cfg.crushDurationSec * 1000;
     let lastT = performance.now();
+    let lastStress = 0;
 
     const loop = (now: number) => {
-      const dt = Math.min(50, now - lastT);
+      if (!document.contains(canvasRef.current)) return;
+      const dt = Math.min(50, Math.max(0, now - lastT));
       lastT = now;
       stepParticles(particlesRef.current, dt / 1000);
-
+      stepFragments(fragmentsRef.current, dt / 1000, 4000);
       const elapsed = now - startRef.current;
-      const floorApprox = 0; // fragments stepped in draw coords below via ref positions (relative)
-      stepFragments(fragmentsRef.current, dt / 1000, 10000 + floorApprox);
 
-      if (elapsed < DESCEND_MS) {
+      // Descending: plate moves from raisedBottom to objTop with smooth easing.
+      // Contact happens when the plate bottom reaches the object top (descendT = 1).
+      if (elapsed < descendMs) {
         setPhase('descending');
+        setDescend(smoothstep(elapsed / descendMs));
+        setProgress(0);
+        setPeakMPa(0);
         rafRef.current = requestAnimationFrame(loop);
         return;
       }
-      if (!contactSoundRef.current) {
-        contactSoundRef.current = true;
-        playSound(cfg.soundName);
-        particlesRef.current.push(...spawnParticles(cfg, 14));
+
+      // Contact: the plate bottom has reached the object top. Pressure recording starts now.
+      if (!contactDoneRef.current) {
+        contactDoneRef.current = true;
+        playSound('pressContact');
+        particlesRef.current.push(...spawnParticles(cfgNow, 8));
       }
-      if (elapsed < DESCEND_MS + crushMs) {
-        const p = clamp01((elapsed - DESCEND_MS) / crushMs);
+      const crushElapsed = elapsed - descendMs;
+
+      if (crushElapsed < crushMs) {
+        const p = clamp01(crushElapsed / crushMs);
+        const pr = pressureAt(cfgNow, p);
         setPhase('crushing');
         setProgress(p);
-        if (!brokeRef.current && p >= cfg.breakingThreshold && cfg.behaviour !== 'squash-spread') {
-          if (cfg.behaviour === 'shatter' || cfg.behaviour === 'crack-split') {
-            brokeRef.current = true;
-            fragmentsRef.current.push(...spawnFragments(cfg, cfg.behaviour === 'shatter' ? 26 : 10));
-            particlesRef.current.push(...spawnParticles(cfg, 24));
-            playSound(cfg.behaviour === 'shatter' ? 'glassBreak' : 'blocked');
+        setPeakMPa(pr.peak);
+        setGraph((prev) => {
+          const next = prev.length >= MAX_SAMPLES ? prev.slice(prev.length - MAX_SAMPLES + 1) : prev;
+          return [...next, pr.current];
+        });
+        if (cfgNow.stressSoundName && now - lastStress > 650) {
+          lastStress = now;
+          stressLastRef.current = now;
+          playSound(cfgNow.stressSoundName);
+        }
+        if (!brokeRef.current && p >= cfgNow.breakingThreshold && cfgNow.breakingThreshold < 1) {
+          brokeRef.current = true;
+          fragmentsRef.current.push(...spawnFragments(cfgNow, fragCount(cfgNow)));
+          particlesRef.current.push(...spawnParticles(cfgNow, 22));
+          playSound(breakSound(cfgNow));
+          if (GLASS_LIKE.has(cfgNow.behaviour)) {
+            window.setTimeout(() => playSound('glassBreak'), 90);
           }
         }
         rafRef.current = requestAnimationFrame(loop);
         return;
       }
-      if (elapsed < DESCEND_MS + crushMs + HOLD_MS) {
+
+      if (crushElapsed < crushMs + HOLD_MS) {
         setPhase('holding');
         setProgress(1);
+        const pr = pressureAt(cfgNow, 1);
+        setPeakMPa(pr.peak);
         rafRef.current = requestAnimationFrame(loop);
         return;
       }
-      if (elapsed < DESCEND_MS + crushMs + HOLD_MS + RETRACT_MS) {
-        const rp = clamp01((elapsed - DESCEND_MS - crushMs - HOLD_MS) / RETRACT_MS);
+
+      if (retractAt === null) {
+        retractAt = elapsed;
+        retractMs = retractDurationMs(geom.objTop - geom.raisedBottom);
+      }
+      const retractElapsed = elapsed - retractAt;
+      if (retractElapsed < retractMs) {
         setPhase('retracting');
-        setRetractProgress(rp);
+        setRetractProgress(smoothstep(retractElapsed / retractMs));
         rafRef.current = requestAnimationFrame(loop);
         return;
       }
+
       setRetractProgress(1);
       setPhase('done');
       rafRef.current = null;
+      runningRef.current = false;
     };
     rafRef.current = requestAnimationFrame(loop);
   }, [cancelLoop, cfg, phase, showMenu]);
@@ -183,14 +312,14 @@ export function CrushMasterScreen({ onExit }: { onExit: () => void }) {
     const objH = Math.max(6, dims.h * def.heightRatio);
     const objW = dims.w * def.widthRatio;
     const objTop = floorY - objH;
+    const contactGeom = stageGeometry(H, dims.h);
     const contactPlateBottom = objTop;
-    const travel = Math.max(120, H * 0.32);
-    const topPlateBottom = contactPlateBottom - travel;
+    const topPlateBottom = contactGeom.raisedBottom;
 
     let plateBottom = topPlateBottom;
     if (phase === 'descending') {
-      const t = clamp01(progress);
-      plateBottom = lerp(topPlateBottom, contactPlateBottom, t * t);
+      // descend is already smoothstep-eased in the loop; plate moves raised -> object top.
+      plateBottom = lerp(topPlateBottom, contactGeom.objTop, clamp01(descend));
     } else if (phase === 'crushing' || phase === 'holding') {
       plateBottom = contactPlateBottom;
     } else if (phase === 'retracting') {
@@ -316,7 +445,7 @@ export function CrushMasterScreen({ onExit }: { onExit: () => void }) {
     ctx.globalAlpha = 1;
   });
 
-  const finalDef = computeDeformation(cfg, 1, cfg.behaviour === 'elastic-rebound' ? 1 : 0);
+  const finalDef = computeDeformation(cfg, 1, cfg.behaviour === 'elastic-rebound' || cfg.behaviour === 'sponge-recover' ? 1 : 0);
 
   return (
     <div className="flex min-w-0 flex-col overflow-hidden" style={{ height: 'calc(100dvh - 112px)', minHeight: 560, background: '#0a0e1a' }}>
@@ -330,6 +459,66 @@ export function CrushMasterScreen({ onExit }: { onExit: () => void }) {
         </button>
       </div>
 
+      {/* Industrial pressure meter (DOM, works on mobile + desktop) */}
+      <div
+        data-testid="pressure-meter"
+        data-pressure-mpa={shownPressure.toFixed(1)}
+        data-peak-mpa={shownPeak.toFixed(1)}
+        data-recording={phase === 'crushing' || phase === 'holding' ? 'true' : 'false'}
+        className="mx-3 mt-2 flex shrink-0 items-stretch gap-3 rounded-2xl border border-slate-700/70 px-3 py-2 shadow-card"
+        style={{ background: 'linear-gradient(180deg,#141a26,#0a0e16)', color: '#e2e8f0' }}
+      >
+        <div className="min-w-[120px]">
+          <div className="text-[11px] font-bold tracking-[0.2em] text-amber-300">LIVE PRESSURE</div>
+          <div className="font-mono text-2xl font-black text-cyan-200" data-testid="pressure-current">{fmt(shownPressure)} <span className="text-sm text-slate-400">MPa</span></div>
+          <div className="font-mono text-xs text-slate-300" data-testid="pressure-peak">PEAK: {fmt(shownPeak)} MPa</div>
+          <div className="text-[10px] text-slate-500">Simulated estimate</div>
+        </div>
+        <div className="relative min-w-0 flex-1">
+          <canvas
+            ref={(el) => {
+              if (!el) return;
+              const dpr = window.devicePixelRatio || 1;
+              const r = el.getBoundingClientRect();
+              const w = Math.max(80, r.width);
+              const h = Math.max(46, r.height);
+              el.width = Math.round(w * dpr);
+              el.height = Math.round(h * dpr);
+              const c = el.getContext('2d');
+              if (!c) return;
+              c.setTransform(dpr, 0, 0, dpr, 0, 0);
+              const scaleMax = Math.max(30, cfg.maxPressureMPa * 1.25);
+              drawPressureGraph(c, 0, 0, w, h, graph.length ? graph : [0], scaleMax, shownPeak);
+            }}
+            className="h-[56px] w-full rounded-md"
+            aria-label="Live pressure graph"
+          />
+          <div className="pointer-events-none absolute bottom-0 right-0 text-[10px] text-slate-500">MPa</div>
+        </div>
+        <div className="hidden sm:flex w-[64px] shrink-0 items-center justify-center">
+          <svg viewBox="0 0 64 64" className="h-14 w-14" aria-hidden="true">
+            <circle cx="32" cy="32" r="29" fill="#0f172a" stroke="#475569" strokeWidth="2" />
+            <circle cx="32" cy="32" r="24" fill="none" stroke="#334155" strokeWidth="1" />
+            {Array.from({ length: 9 }).map((_, i) => {
+              const a = (-225 + i * 28.125) * (Math.PI / 180);
+              const x1 = 32 + 20 * Math.cos(a);
+              const y1 = 32 + 20 * Math.sin(a);
+              const x2 = 32 + 24 * Math.cos(a);
+              const y2 = 32 + 24 * Math.sin(a);
+              return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#94a3b8" strokeWidth="1.5" />;
+            })}
+            {(() => {
+              const frac = Math.min(1, shownPressure / Math.max(10, shownPeak || cfg.maxPressureMPa * 1.2));
+              const ang = (-225 + frac * 225) * (Math.PI / 180);
+              const nx = 32 + 20 * Math.cos(ang);
+              const ny = 32 + 20 * Math.sin(ang);
+              return <line x1="32" y1="32" x2={nx} y2={ny} stroke={frac > 0.85 ? '#f87171' : '#fbbf24'} strokeWidth="2.5" strokeLinecap="round" />;
+            })()}
+            <circle cx="32" cy="32" r="3" fill="#e2e8f0" />
+          </svg>
+        </div>
+      </div>
+
       <div
         data-testid="press-stage"
         data-phase={phase}
@@ -338,24 +527,20 @@ export function CrushMasterScreen({ onExit }: { onExit: () => void }) {
         data-width-ratio={deformation.widthRatio.toFixed(3)}
         data-shattered={String(deformation.shattered)}
         data-split={deformation.splitApart.toFixed(3)}
+        data-pressure-mpa={shownPressure.toFixed(1)}
+        data-peak-mpa={shownPeak.toFixed(1)}
+        data-descend-ms={String(descendDurationMs(stageGeometry(Math.max(340, canvasRef.current?.getBoundingClientRect().height || 340), dims.h).objTop - stageGeometry(Math.max(340, canvasRef.current?.getBoundingClientRect().height || 340), dims.h).raisedBottom))}
         className="relative min-h-[400px] w-full flex-1 overflow-hidden"
         onPointerDown={(e) => {
-          if (phase === 'ready' && !showMenu && (e.target as HTMLElement).tagName !== 'BUTTON') startCrush();
+          const target = e.target as HTMLElement;
+          const ignoreTags = ['BUTTON', 'A', 'INPUT', 'SELECT'];
+          if (phase === 'ready' && !showMenu && !ignoreTags.includes(target.tagName)) startCrush();
         }}
       >
         <canvas ref={canvasRef} className="absolute inset-0 block h-full w-full" style={{ touchAction: 'none' }} aria-label="Hydraulic press" />
 
-        {phase === 'ready' && !showMenu && (
-          <button
-            onClick={startCrush}
-            className="absolute left-1/2 top-3 -translate-x-1/2 rounded-2xl bg-amber-500 px-5 py-2.5 text-base font-black tracking-widest text-slate-950 shadow-card active:scale-95"
-          >
-            TAP TO CRUSH
-          </button>
-        )}
-
         <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/55 px-3 py-1 text-xs font-semibold text-slate-200">
-          {cfg.displayName} · {cfg.material}
+          {cfg.displayName} · {cfg.materialShort}
         </div>
 
         {showMenu && (
@@ -378,7 +563,7 @@ export function CrushMasterScreen({ onExit }: { onExit: () => void }) {
                         <span className="font-bold text-white">{o.displayName}{active ? ' ✓' : ''}</span>
                         <span className="text-xs text-slate-400">{o.crushDurationSec}s crush</span>
                       </span>
-                      <span className="mt-0.5 block text-xs text-slate-400">{o.material} — {o.behaviourDescription}</span>
+                      <span className="mt-0.5 block text-xs text-slate-400">{o.materialShort} — {o.behaviourDescription}</span>
                     </button>
                   );
                 })}
@@ -404,6 +589,9 @@ export function CrushMasterScreen({ onExit }: { onExit: () => void }) {
             <div className="text-lg font-black text-amber-300">CRUSHED</div>
             <div className="mt-1 text-2xl font-black text-white">{cfg.displayName}</div>
             <p className="mt-1 text-sm text-slate-300">
+              Final pressure: {deformation.pressureMPa.toFixed(1)} MPa · Peak: {shownPeak.toFixed(1)} MPa
+            </p>
+            <p className="mt-1 text-sm text-slate-300">
               Crushing time: {cfg.crushDurationSec} seconds
             </p>
             <p className="text-sm text-slate-400">
@@ -412,6 +600,7 @@ export function CrushMasterScreen({ onExit }: { onExit: () => void }) {
               {cfg.behaviour === 'crack-split' ? ' · Snapped apart' : ''}
               {cfg.behaviour === 'elastic-rebound' ? ' · Sprang back partway' : ''}
             </p>
+            <p className="text-sm text-slate-300">Final condition: {cfg.finalCondition}</p>
             <div className="mt-3 flex gap-2">
               <button onClick={() => { resetRun(); }} className="flex-1 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 py-2.5 font-black text-slate-950 active:scale-[0.98]">
                 Crush Again
@@ -592,6 +781,53 @@ function drawObject(
       ctx.beginPath();
       ctx.moveTo(left + 6, top + 6); ctx.lineTo(left + w - 6, top + 6);
       ctx.stroke();
+      break;
+    }
+    default: {
+      // Egg, sponge, chocolate, pencil, mug, marble, concrete, pipe, toy:
+      // a rounded body that dents, cracks and (for glass-like) collapses to a pile.
+      if (def.shattered) {
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.beginPath();
+        ctx.ellipse(cx, floorY - 4, w * 0.55, Math.max(4, h), 0, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      body();
+      const r = Math.min(14, h / 2, w / 2);
+      roundRect(ctx, left, top, w, h, r);
+      ctx.fill();
+      ctx.stroke();
+      if (cfg.behaviour === 'mug-shatter') {
+        ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(left + w + 10, top + h * 0.45, Math.max(6, h * 0.22), -1.2, 1.2);
+        ctx.stroke();
+      }
+      if (cfg.behaviour === 'hollow-pipe') {
+        ctx.fillStyle = 'rgba(15,23,42,0.85)';
+        ctx.beginPath();
+        ctx.ellipse(cx, top + h * 0.18, w * 0.32, Math.max(3, h * 0.1), 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (def.crackAmount > 0.05) {
+        ctx.strokeStyle = `rgba(20,8,2,${0.3 + def.crackAmount * 0.6})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(cx - w * 0.15, top);
+        ctx.lineTo(cx + w * 0.05, top + h * 0.5);
+        ctx.lineTo(cx - w * 0.08, floorY - 1);
+        ctx.moveTo(cx + w * 0.05, top + h * 0.5);
+        ctx.lineTo(cx + w * (0.2 + def.splitApart * 0.3), top + h * 0.72);
+        ctx.stroke();
+      }
+      if (def.dentAmount > 0.05) {
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        ctx.beginPath();
+        ctx.ellipse(cx, top + h * 0.3, w * 0.22 * def.dentAmount, h * 0.14 * def.dentAmount, 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
       break;
     }
   }
