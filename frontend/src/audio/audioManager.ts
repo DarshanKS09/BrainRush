@@ -112,11 +112,30 @@ function offlineCtor(): OfflineCtor | null {
 
 /** Lazily create the single shared context plus its master gain. */
 function ensureContext(): AudioContext | null {
-  if (ctx) return ctx;
+  if (ctx) {
+    // If existing context is suspended, try to resume it
+    if (ctx.state === 'suspended') {
+      const resumed = resumeContextInternal(ctx);
+      if (!resumed) {
+        // Failed to resume: create a new context
+        try {
+          ctx?.close();
+        } catch {}
+        ctx = null;
+        master = null;
+      }
+    }
+    return ctx;
+  }
   const Ctor = audioContextCtor();
   if (!Ctor) return null;
   try {
     const created = new Ctor();
+    // Immediately attempt to resume for browsers that block until user gesture
+    const resumed = resumeContextInternal(created);
+    if (!resumed) {
+      // Some browsers require a user gesture before first resume; try again on next play
+    }
     const gain = created.createGain();
     gain.gain.value = muted ? 0 : volume;
     gain.connect(created.destination);
@@ -127,6 +146,19 @@ function ensureContext(): AudioContext | null {
     master = null;
   }
   return ctx;
+}
+
+/** Try to resume an AudioContext. Returns true if resumed or already running. */
+function resumeContextInternal(context: AudioContext): boolean {
+  if (context.state === 'running') return true;
+  if (context.state === 'suspended') {
+    context.resume().catch(() => {
+      /* resume failed: will be retried on next playSound call */
+    });
+    return false;
+  }
+  // Already running or other state
+  return true;
 }
 
 function applyMasterGain(): void {
@@ -140,14 +172,23 @@ function applyMasterGain(): void {
   }
 }
 
-function resumeContext(): void {
+ /** Try to resume a created AudioContext. Returns true if the context is now running. */
+function resumeContext(): boolean {
   const c = ctx;
-  if (!c) return;
+  if (!c) return false;
+  if (c.state === 'running') return true;
   if (c.state === 'suspended') {
-    c.resume().catch(() => {
-      /* gesture still pending: game continues silently */
-    });
+    const succeeded = resumeContextInternal(c);
+    if (succeeded && master) {
+      applyMasterGain();
+    }
+    return succeeded;
   }
+  // Already running
+  if (master) {
+    applyMasterGain();
+  }
+  return true;
 }
 
 function totalDuration(spec: SoundSpec): number {
@@ -355,8 +396,13 @@ export function playSound(name: SoundName): void {
     const c = ensureContext();
     if (!c) return;
 
+    // Try to resume context if needed
+    if (!resumeContext()) {
+      // Resume failed - don't set lastPlayedAt, try again next time
+      return;
+    }
+
     lastPlayedAt.set(name, now);
-    resumeContext();
 
     const destination = master ?? c.destination;
     const buffer = buffers.get(name);
