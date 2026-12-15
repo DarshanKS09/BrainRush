@@ -56,7 +56,17 @@ export function GamesScreen({
           playable: true,
           difficulties: [],
         };
-        setGames(clientGames.some((g) => g.id === crushMaster.id) ? clientGames : [...clientGames, crushMaster]);
+        const paintStudio: GameInfo = {
+          id: 'paint_studio',
+          title: 'Paint Studio',
+          description: 'Pick a shape and a pattern. Watch the spray machine paint it for you.',
+          playable: true,
+          difficulties: [],
+        };
+        const extraGames = [crushMaster, paintStudio].filter(
+          (g) => !clientGames.some((x) => x.id === g.id),
+        );
+        setGames([...clientGames, ...extraGames]);
       })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false));
@@ -73,10 +83,10 @@ export function GamesScreen({
     setStartError('');
     try {
       playSound('start');
-      // Crush Master is a client-only game (no server session): open it directly.
-      if (selected.id === 'crush_master') {
+      // Paint Studio / Crush Master are client-only games (no server session): open directly.
+      if (selected.id === 'crush_master' || selected.id === 'paint_studio') {
         haptic('success');
-        onStart(selected.id, 'local-crush-master');
+        onStart(selected.id, `local-${selected.id}`);
         return;
       }
       const state = await api.start(ctx.initData, selected.id, difficulty);
@@ -243,6 +253,7 @@ function GameDetailsPanel({
                 focus_rush: '🎯',
                 paint_mix: '🖌️',
                 crush_master: '🔨',
+                paint_studio: '🎨',
                 escape_the_ring: '⭕',
               } as Record<string, string>)[game.id] ?? '🎲'}
             </span>

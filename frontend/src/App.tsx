@@ -13,7 +13,8 @@ import { MazePlayScreen } from './screens/MazePlay';
 import FocusPlayScreen from './screens/FocusPlay';
 import { PaintMixPlayScreen } from './screens/PaintMixPlayScreen';
 import { EscapeTheRingScreen } from './screens/EscapeRing';
-import { CrushMasterScreen } from './screens/CrushMaster';
+import { CrushMasterScreen } from './screens/CrushMaster';
+import { PaintStudioScreen } from './screens/PaintStudio';
 import { ScissorSplitScreen } from './screens/ScissorSplit';
 import { LeaderboardScreen } from './screens/Leaderboard';
 import { ProfileScreen } from './screens/Profile';
@@ -514,6 +515,13 @@ export default function App() {
             onExit={() => setRoute({ name: 'games' })}
           />
         )}
+        {route.name === 'play' && route.gameId === 'paint_studio' && (
+          <PaintStudioScreen
+            key={route.sessionId}
+            sessionId={route.sessionId}
+            onExit={() => setRoute({ name: 'games' })}
+          />
+        )}
         {route.name === 'play' && route.gameId === 'scissor_split' && (
           <ScissorSplitScreen
             key={route.sessionId}
@@ -532,6 +540,7 @@ export default function App() {
         route.gameId !== 'escape_the_ring' &&
         route.gameId !== 'scissor_split' &&
         route.gameId !== 'crush_master' &&
+        route.gameId !== 'paint_studio' &&
         (
           <PlayScreen
             ctx={ctx}
@@ -562,4 +571,4 @@ export default function App() {
       )}
     </div>
   );
-}
+}
