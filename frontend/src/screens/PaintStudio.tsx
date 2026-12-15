@@ -1,35 +1,19 @@
-/** Paint Studio - automated industrial spray-painting simulation.
+/** Paint Studio - automated spray-painting simulation.
+ * User picks a shape + a paint pattern, then taps the simulation screen once.
+ * The machine runs automatically: loading -> positioning -> spraying -> drying -> showcase.
+ * One Three.js renderer/animation loop, fully disposed. No scores, no manual controls.
  *
- *  User picks a shape + a paint pattern, then taps the simulation screen
- *  once. The machine then runs by itself: conveyor load -> positioning
- *  holder -> sequential nozzle spraying (real progressive texture painting
- *  on the 3D surface) -> drying -> conveyor exit -> rotating showcase.
- *  One Three.js renderer/animation loop, fully disposed. No scores,
- *  no manual controls, no other input.
+ * Visual redesign: bright white studio environment, slim nozzles, fixed camera,
+ * object is the hero, no obstructive machinery.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { playSound, useAudioScope, isMuted, setMuted, unlockAudio } from '../audio';
-import {
-  PatternPainter,
-  PATTERN_DEFS,
-  PATTERN_ORDER,
-  getPattern,
-} from '../games/paint-studio/paintPatterns';
-import {
-  OBJECT_DEFS,
-  OBJECT_ORDER,
-  type ObjectType,
-} from '../games/paint-studio/objectGeometries';
+import { PatternPainter, PATTERN_DEFS, PATTERN_ORDER, getPattern } from '../games/paint-studio/paintPatterns';
+import { OBJECT_DEFS, OBJECT_ORDER, type ObjectType } from '../games/paint-studio/objectGeometries';
 
-type Phase =
-  | 'menu'
-  | 'loading'
-  | 'positioning'
-  | 'spraying'
-  | 'drying'
-  | 'showcase';
+type Phase = 'menu' | 'loading' | 'positioning' | 'spraying' | 'drying' | 'showcase';
 
 interface StageState {
   phase: Phase;
@@ -54,14 +38,8 @@ interface StudioScene {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   root: THREE.Group;
-  conveyorBelt: THREE.Mesh;
-  rollers: THREE.Mesh[];
-  beltStripes: THREE.Mesh[];
-  chamberFrame: THREE.Group;
-  holder: THREE.Group;
-  rollerDisc: THREE.Mesh;
-  beltClamp: THREE.Mesh;
   objectGroup: THREE.Group;
+  holderDisc: THREE.Mesh;
   objectMesh: THREE.Mesh | null;
   objectMat: THREE.MeshPhysicalMaterial | null;
   objectTexture: THREE.CanvasTexture | null;
@@ -72,265 +50,67 @@ interface StudioScene {
   particleSystem: THREE.Points | null;
   mist: THREE.Sprite | null;
   mistMat: THREE.SpriteMaterial | null;
-  dryingFan: THREE.Group;
-  fanBlades: THREE.Group;
-  fanRunning: boolean;
   showcaseGroup: THREE.Group;
   showcasePodium: THREE.Mesh;
-  fanRing: THREE.Mesh;
   keys: Record<string, unknown>;
+};
+
+// --- Minimal studio environment ---
+// Bright white studio with soft ambient lighting. No conveyors, rails, cages or gantries.
+
+function createStudioFloor(): THREE.Mesh {
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f5, roughness: 0.9, metalness: 0.05 });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -0.02;
+  floor.receiveShadow = true;
+  return floor;
 }
 
-function createConveyorBelt(): THREE.Mesh {
-  const beltMat = new THREE.MeshStandardMaterial({ color: 0x1c1f24, roughness: 0.85, metalness: 0.2 });
-  const geom = new THREE.BoxGeometry(7.2, 0.05, 1.35);
-  const belt = new THREE.Mesh(geom, beltMat);
-  belt.receiveShadow = true;
-  return belt;
+function createSoftHemisphere(): THREE.HemisphereLight {
+  return new THREE.HemisphereLight(0xffffff, 0xf0f0f0, 0.9);
 }
 
-function createConveyorRollers(rollerMat: THREE.Material): THREE.Mesh[] {
-  const rollers: THREE.Mesh[] = [];
-  for (let i = 0; i < 7; i++) {
-    const geom = new THREE.CylinderGeometry(0.09, 0.09, 1.5, 20);
-    const roller = new THREE.Mesh(geom, rollerMat);
-    roller.position.set(-3 + i, -0.06, 0);
-    roller.rotation.x = Math.PI / 2;
-    rollers.push(roller);
-  }
-  return rollers;
+function createKeyLight(): THREE.DirectionalLight {
+  const light = new THREE.DirectionalLight(0xffffff, 1.2);
+  light.position.set(-2, 4, 3);
+  light.castShadow = true;
+  light.shadow.mapSize.set(1024, 1024);
+  light.shadow.bias = -0.0002;
+  return light;
 }
 
-function createBeltStripes(): THREE.Mesh[] {
-  const stripeMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.7, metalness: 0.3 });
-  const stripes: THREE.Mesh[] = [];
-  for (let i = 0; i < 9; i++) {
-    const geom = new THREE.BoxGeometry(0.04, 0.012, 1.32);
-    const stripe = new THREE.Mesh(geom, stripeMat);
-    stripe.position.set(-3.2 + i * 0.8, 0.028, 0);
-    stripes.push(stripe);
-  }
-  return stripes;
+function createRimLight(): THREE.DirectionalLight {
+  const light = new THREE.DirectionalLight(0xffffff, 0.45);
+  light.position.set(2, 3, -2);
+  light.castShadow = false;
+  return light;
 }
 
-function createSideRails(): THREE.Group {
-  const group = new THREE.Group();
-  const railMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ae, metalness: 0.95, roughness: 0.28 });
-  const railGeom = new THREE.BoxGeometry(7.4, 0.08, 0.08);
-  for (const z of [-0.72, 0.72]) {
-    const rail = new THREE.Mesh(railGeom, railMat);
-    rail.position.set(0, 0.12, z);
-    rail.castShadow = false;
-    group.add(rail);
-  }
-  return group;
-}
-
-function createChamberFrame(): THREE.Group {
-  const group = new THREE.Group();
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x4a515a, metalness: 0.85, roughness: 0.42 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x2e343c, metalness: 0.6, roughness: 0.55 });
-  const addBeam = (
-    w: number, h: number, d: number,
-    x: number, y: number, z: number,
-    mat: THREE.Material = frameMat,
-  ) => {
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    beam.position.set(x, y, z);
-    beam.castShadow = true;
-    beam.receiveShadow = true;
-    group.add(beam);
-    return beam;
-  };
-
-  // Corner posts
-  addBeam(0.14, 2.7, 0.14, -2.5, 1.35, -1.4);
-  addBeam(0.14, 2.7, 0.14, 2.5, 1.35, -1.4);
-  addBeam(0.14, 2.7, 0.14, -2.5, 1.35, 1.4);
-  addBeam(0.14, 2.7, 0.14, 2.5, 1.35, 1.4);
-  // Top beams
-  addBeam(5.1, 0.16, 0.16, 0, 2.72, -1.4);
-  addBeam(5.1, 0.16, 0.16, 0, 2.72, 1.4);
-  addBeam(0.16, 0.16, 2.9, -2.5, 2.72, 0);
-  addBeam(0.16, 0.16, 2.9, 2.5, 2.72, 0);
-  // Mid beams with vents
-  addBeam(5.1, 0.1, 0.1, 0, 2.0, -1.4, darkMat);
-
-  // Roof panel with translucent strip
-  const roof = new THREE.Mesh(
-    new THREE.BoxGeometry(5.0, 0.04, 2.8),
-    new THREE.MeshStandardMaterial({ color: 0x363d46, metalness: 0.5, roughness: 0.6 }),
-  );
-  roof.position.set(0, 2.78, 0);
-  roof.receiveShadow = true;
-  group.add(roof);
-  const roofStrip = new THREE.Mesh(
-    new THREE.BoxGeometry(2.4, 0.02, 0.6),
-    new THREE.MeshStandardMaterial({
-      color: 0xcfe6ff, metalness: 0.1, roughness: 0.15,
-      transparent: true, opacity: 0.28,
-    }),
-  );
-  roofStrip.position.set(0, 2.81, 0);
-  group.add(roofStrip);
-
-  // Back glass panel (transparent, so the spray is visible from the front)
-  const backGlass = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.0, 2.7),
-    new THREE.MeshStandardMaterial({
-      color: 0xaebfd0, metalness: 0.05, roughness: 0.08,
-      transparent: true, opacity: 0.12, side: THREE.DoubleSide,
-    }),
-  );
-  backGlass.position.set(0, 1.35, -1.4);
-  group.add(backGlass);
-
-  // Side glass panels
-  for (const x of [-2.5, 2.5]) {
-    const sideGlass = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.8, 2.7),
-      new THREE.MeshStandardMaterial({
-        color: 0xaebfd0, metalness: 0.05, roughness: 0.08,
-        transparent: true, opacity: 0.12, side: THREE.DoubleSide,
-      }),
-    );
-    sideGlass.position.set(x, 1.35, 0);
-    sideGlass.rotation.y = Math.PI / 2;
-    group.add(sideGlass);
-  }
-
-  // Front-left gantry with hazard stripe
-  const gantry = new THREE.Group();
-  const gantryMat = new THREE.MeshStandardMaterial({ color: 0xf5b301, metalness: 0.3, roughness: 0.5 });
-  const gantryBeam = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.18, 0.12), gantryMat);
-  gantryBeam.position.set(0, 0, 0);
-  gantry.add(gantryBeam);
-  const gantryPost = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.7, 0.12), frameMat);
-  gantryPost.position.set(-1.2, -1.35, 0);
-  gantry.add(gantryPost);
-  const gantryPost2 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.7, 0.12), frameMat);
-  gantryPost2.position.set(1.2, -1.35, 0);
-  gantry.add(gantryPost2);
-  gantry.position.set(-1.3, 2.55, 1.4);
-  group.add(gantry);
-
-  return group;
-}
-
-function createHolder(): THREE.Group {
-  const group = new THREE.Group();
-  const metalMat = new THREE.MeshStandardMaterial({ color: 0x8b949e, metalness: 0.92, roughness: 0.3 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x3a4048, metalness: 0.7, roughness: 0.45 });
-
-  // Base block
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.14, 0.8), darkMat);
-  base.position.y = -0.5;
-  base.castShadow = true;
-  base.receiveShadow = true;
-  group.add(base);
-
-  // Upright supports (either side of the object)
-  for (const x of [-0.52, 0.52]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.0, 0.08), metalMat);
-    post.position.set(x, 0.0, 0);
-    post.castShadow = true;
-    group.add(post);
-  }
-
-  // Top crossbar
-  const crossbar = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.1), metalMat);
-  crossbar.position.y = 0.55;
-  group.add(crossbar);
-
-  // Spinner disc (the object sits on this and rotates)
-  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.08, 32), metalMat);
-  disc.position.y = -0.38;
-  disc.castShadow = true;
-  disc.receiveShadow = true;
-  disc.name = 'spinnerDisc';
-  group.add(disc);
-
-  // Clamps that close onto the object sides
-  for (const x of [-0.34, 0.34]) {
-    const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.3), darkMat);
-    clamp.position.set(x, 0.05, 0);
-    clamp.castShadow = true;
-    clamp.name = x < 0 ? 'clampL' : 'clampR';
-    group.add(clamp);
-    const pad = new THREE.Mesh(
-      new THREE.BoxGeometry(0.03, 0.18, 0.26),
-      new THREE.MeshStandardMaterial({ color: 0x1c1f24, roughness: 0.9 }),
-    );
-    pad.position.set(x < 0 ? 0.045 : -0.045, 0.05, 0);
-    clamp.add(pad);
-  }
-
-  // Centre hub
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.34, 16), metalMat);
-  hub.position.y = 0.45;
-  group.add(hub);
-
-  return group;
-}
-
+// A slim line nozzle with a small mount and a forward‑firing tip.
 function createNozzleAssembly(): THREE.Group {
   const group = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x565e68, metalness: 0.9, roughness: 0.32 });
-  const tipMat = new THREE.MeshStandardMaterial({ color: 0xd8b046, metalness: 0.95, roughness: 0.25 });
-
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.34, 20), bodyMat);
-  body.position.y = 0.17;
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.85, roughness: 0.3 });
+  const tipMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.95, roughness: 0.2 });
+  // Mount base plate
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.02, 0.12), bodyMat);
+  plate.position.y = -0.12;
+  group.add(plate);
+  // Body tube
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 0.45, 16), bodyMat);
+  body.position.y = 0.1;
   body.castShadow = true;
   group.add(body);
-
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.06, 20), bodyMat);
-  collar.position.y = 0.02;
-  group.add(collar);
-
-  const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.06, 0.16, 20), tipMat);
-  tip.position.y = -0.08;
+  // Nozzle tip
+  const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.04, 0.2, 12), tipMat);
+  tip.position.y = -0.12;
   group.add(tip);
-
-  // Paint feed hose stub
-  const hose = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.3, 12), bodyMat);
-  hose.position.set(0, 0.42, 0);
-  hose.rotation.z = 0.35;
+  // Small hose stub
+  const hose = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.2, 8), bodyMat);
+  hose.position.set(0, 0.48, 0);
+  hose.rotation.z = 0.3;
   group.add(hose);
-
   return group;
-}
-
-function createFan(): { group: THREE.Group; blades: THREE.Group } {
-  const group = new THREE.Group();
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x4a515a, metalness: 0.8, roughness: 0.45 });
-
-  // Housing ring
-  const housing = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.07, 16, 40), frameMat);
-  group.add(housing);
-  // Mount
-  const mount = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.12), frameMat);
-  mount.position.y = -0.65;
-  mount.castShadow = true;
-  group.add(mount);
-
-  // Blades
-  const blades = new THREE.Group();
-  const bladeMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ae, metalness: 0.9, roughness: 0.3 });
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.12, 20), frameMat);
-  hub.rotation.x = Math.PI / 2;
-  blades.add(hub);
-  for (let i = 0; i < 5; i++) {
-    const bladePivot = new THREE.Group();
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 0.02), bladeMat);
-    blade.position.y = 0.3;
-    blade.rotation.x = 0.5;
-    blade.castShadow = true;
-    bladePivot.add(blade);
-    bladePivot.rotation.z = (i / 5) * Math.PI * 2;
-    blades.add(bladePivot);
-  }
-  group.add(blades);
-  return { group, blades };
 }
 
 function createParticles(max = 700): THREE.Points {
@@ -340,10 +120,10 @@ function createParticles(max = 700): THREE.Points {
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   const mat = new THREE.PointsMaterial({
-    size: 0.055,
+    size: 0.08,
     vertexColors: true,
     transparent: true,
-    opacity: 0,
+    opacity: 0.9,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -358,8 +138,8 @@ function createMist(): { sprite: THREE.Sprite; mat: THREE.SpriteMaterial } {
   canvas.height = 128;
   const g = canvas.getContext('2d')!;
   const grad = g.createRadialGradient(64, 64, 4, 64, 64, 62);
-  grad.addColorStop(0, 'rgba(255,255,255,0.9)');
-  grad.addColorStop(0.5, 'rgba(255,255,255,0.28)');
+  grad.addColorStop(0, 'rgba(255,255,255,0.7)');
+  grad.addColorStop(0.5, 'rgba(255,255,255,0.2)');
   grad.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, 128, 128);
@@ -369,9 +149,11 @@ function createMist(): { sprite: THREE.Sprite; mat: THREE.SpriteMaterial } {
     blending: THREE.AdditiveBlending,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(1.7, 1.7, 1);
+  sprite.scale.set(1.5, 1.5, 1);
   return { sprite, mat };
 }
+
+// --- Scene builder ---
 
 function buildScene(canvas: HTMLCanvasElement): StudioScene {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
@@ -379,165 +161,82 @@ function buildScene(canvas: HTMLCanvasElement): StudioScene {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.15;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x14181f);
-  scene.fog = new THREE.Fog(0x14181f, 9, 20);
+  scene.background = new THREE.Color(0xfafafa);
+  scene.fog = new THREE.Fog(0xfafafa, 20, 50);
 
-  const camera = new THREE.PerspectiveCamera(42, 1.6, 0.1, 60);
-  camera.position.set(0, 2.1, 6.4);
-  camera.lookAt(0, 0.95, 0);
+  const camera = new THREE.PerspectiveCamera(42, 1.6, 0.1, 100);
+  camera.position.set(0, 1.55, 5.4);
+  camera.lookAt(0, 0.8, 0);
 
-  // Lights: hemisphere + key directional with shadows + rim + fill
-  const hemi = new THREE.HemisphereLight(0xdfe9f5, 0x2a2f36, 0.75);
+  // Lights: soft studio fill
+  const hemi = createSoftHemisphere();
   scene.add(hemi);
-  const key = new THREE.DirectionalLight(0xfff2dd, 1.9);
-  key.position.set(-3.5, 5.5, 3.5);
-  key.castShadow = true;
-  key.shadow.mapSize.set(2048, 2048);
-  key.shadow.camera.left = -5;
-  key.shadow.camera.right = 5;
-  key.shadow.camera.top = 5;
-  key.shadow.camera.bottom = -3;
-  key.shadow.bias = -0.0004;
+  const key = createKeyLight();
   scene.add(key);
-  const rim = new THREE.DirectionalLight(0xbfd9ff, 0.9);
-  rim.position.set(2.5, 3, -4);
+  const rim = createRimLight();
   scene.add(rim);
-  const fill = new THREE.PointLight(0xffd9a0, 0.55, 12);
-  fill.position.set(0, 2.2, 2.4);
-  scene.add(fill);
 
   const root = new THREE.Group();
   scene.add(root);
 
-  // Floor
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(16, 16),
-    new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.8, metalness: 0.25 }),
-  );
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -0.68;
-  floor.receiveShadow = true;
+  // Seamless white studio floor
+  const floor = createStudioFloor();
   root.add(floor);
 
-  // Conveyor: frame, belt, rollers, rails
-  const conveyorGroup = new THREE.Group();
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x3d454f, metalness: 0.85, roughness: 0.4 });
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.22, 1.7), frameMat);
-  frame.position.y = -0.32;
-  frame.castShadow = true;
-  frame.receiveShadow = true;
-  conveyorGroup.add(frame);
-  // Legs
-  for (const x of [-3.4, -1.2, 1.2, 3.4]) {
-    for (const z of [-0.68, 0.68]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.12), frameMat);
-      leg.position.set(x, -0.57, z);
-      conveyorGroup.add(leg);
-    }
-  }
-
-  const belt = createConveyorBelt();
-  belt.position.y = -0.19;
-  conveyorGroup.add(belt);
-
-  const rollerMat = new THREE.MeshStandardMaterial({ color: 0x7c868f, metalness: 0.95, roughness: 0.25 });
-  const rollers = createConveyorRollers(rollerMat);
-  for (const r of rollers) {
-    r.position.y = -0.24;
-  }
-  rollers.forEach((r) => conveyorGroup.add(r));
-
-  const stripes = createBeltStripes();
-  conveyorGroup.add(...stripes);
-  conveyorGroup.add(createSideRails());
-  conveyorGroup.position.y = -0.1;
-  root.add(conveyorGroup);
-
-  // Chamber frame
-  const chamberFrame = createChamberFrame();
-  root.add(chamberFrame);
-
-  // Control panel box on the frame (decor)
-  const panel = new THREE.Mesh(
-    new THREE.BoxGeometry(0.55, 0.7, 0.18),
-    new THREE.MeshStandardMaterial({ color: 0x22272e, metalness: 0.6, roughness: 0.5 }),
-  );
-  panel.position.set(2.62, 1.05, 0.9);
-  panel.castShadow = true;
-  root.add(panel);
-  const panelLight = new THREE.Mesh(
-    new THREE.CircleGeometry(0.045, 16),
-    new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x34d399, emissiveIntensity: 1.2 }),
-  );
-  panelLight.position.set(2.62, 1.22, 1.0);
-  root.add(panelLight);
-
-  // Holder at chamber centre, on the belt line
-  const holder = createHolder();
-  holder.position.set(0, 0.35, 0);
-  root.add(holder);
-
+  // Object group centred, on the floor
   const objectGroup = new THREE.Group();
-  objectGroup.position.set(0, 0.35, 0);
+  objectGroup.position.set(0, 0.06, 0);
   root.add(objectGroup);
 
-  // Nozzles: left/right angled in, top straight down
+  // Small, discreet holder disc under the object (top surface at y ≈ 0)
+  const holderDisc = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.38, 0.44, 0.06, 24),
+    new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.9, roughness: 0.4 }),
+  );
+  holderDisc.position.y = -0.03;
+  holderDisc.castShadow = true;
+  holderDisc.receiveShadow = true;
+  objectGroup.add(holderDisc);
+
+  // Nozzles: 2 at sides, 1 centred above, all with compact mounts
   const leftNozzle = createNozzleAssembly();
-  leftNozzle.position.set(-1.45, 1.55, 0);
-  leftNozzle.rotation.z = 0.62;
+  leftNozzle.position.set(-1.15, 1.05, 0.45);
+  leftNozzle.rotation.z = 0.3;
   root.add(leftNozzle);
 
   const rightNozzle = createNozzleAssembly();
-  rightNozzle.position.set(1.45, 1.55, 0);
-  rightNozzle.rotation.z = -0.62;
+  rightNozzle.position.set(1.15, 1.05, 0.45);
+  rightNozzle.rotation.z = -0.3;
   root.add(rightNozzle);
 
   const topNozzle = createNozzleAssembly();
-  topNozzle.position.set(0, 2.35, 0);
+  topNozzle.position.set(0, 1.95, 0.35);
+  topNozzle.rotation.z = 0.1;
   root.add(topNozzle);
-
-  // Gantry bars the nozzles hang from
-  const gantryBarMat = new THREE.MeshStandardMaterial({ color: 0x4a515a, metalness: 0.85, roughness: 0.4 });
-  const gantryBar = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.1, 0.1), gantryBarMat);
-  gantryBar.position.set(0, 2.5, 0);
-  root.add(gantryBar);
 
   // Paint particles + mist
   const particleSystem = createParticles();
   root.add(particleSystem);
   const { sprite: mist, mat: mistMat } = createMist();
-  mist.position.set(0, 0.85, 0);
+  mist.position.set(0, 0.7, 0);
   root.add(mist);
 
-  // Drying fan at the exit (right)
-  const { group: dryingFan, blades: fanBlades } = createFan();
-  dryingFan.position.set(3.1, 1.15, 0);
-  dryingFan.rotation.y = -Math.PI / 2;
-  root.add(dryingFan);
-  const fanRing = new THREE.Mesh(
-    new THREE.TorusGeometry(0.62, 0.04, 12, 40),
-    new THREE.MeshStandardMaterial({ color: 0x4a515a, metalness: 0.8, roughness: 0.45 }),
-  );
-  fanRing.position.set(3.1, 1.15, 0);
-  fanRing.rotation.y = Math.PI / 2;
-  root.add(fanRing);
-
-  // Showcase podium on the right
+  // Showcase podium on the right, subtle
   const showcaseGroup = new THREE.Group();
-  const podiumMat = new THREE.MeshStandardMaterial({ color: 0x2c333c, metalness: 0.7, roughness: 0.4 });
-  const podium = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.0, 0.28, 36), podiumMat);
-  podium.position.y = -0.45;
+  const podiumMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.8, metalness: 0.1 });
+  const podium = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.8, 0.2, 24), podiumMat);
+  podium.position.y = -0.1;
   podium.castShadow = true;
   podium.receiveShadow = true;
   showcaseGroup.add(podium);
-  const podiumTop = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.06, 36), new THREE.MeshStandardMaterial({ color: 0x9aa3ae, metalness: 0.9, roughness: 0.28 }));
-  podiumTop.position.y = -0.28;
+  const podiumTop = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.04, 24), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.2 }));
+  podiumTop.position.y = -0.05;
   showcaseGroup.add(podiumTop);
-  showcaseGroup.position.set(3.1, 0.35, 0);
+  showcaseGroup.position.set(0, 0.06, 0);
   showcaseGroup.visible = false;
   root.add(showcaseGroup);
 
@@ -546,14 +245,8 @@ function buildScene(canvas: HTMLCanvasElement): StudioScene {
     scene,
     camera,
     root,
-    conveyorBelt: belt,
-    rollers,
-    beltStripes: stripes,
-    chamberFrame,
-    holder,
-    rollerDisc: holder.getObjectByName('spinnerDisc') as THREE.Mesh,
-    beltClamp: holder.getObjectByName('clampL') as THREE.Mesh,
     objectGroup,
+    holderDisc,
     objectMesh: null,
     objectMat: null,
     objectTexture: null,
@@ -564,12 +257,8 @@ function buildScene(canvas: HTMLCanvasElement): StudioScene {
     particleSystem,
     mist,
     mistMat,
-    dryingFan,
-    fanBlades,
-    fanRunning: false,
     showcaseGroup,
     showcasePodium: podium,
-    fanRing,
     keys: {},
   };
 }
@@ -580,14 +269,8 @@ function disposeScene(studio: StudioScene): void {
       const geo = (obj as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
       geo?.dispose();
       const mat = (obj as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
-      if (Array.isArray(mat)) mat.forEach((m) => {
-        (m as THREE.MeshStandardMaterial).map?.dispose?.();
-        m.dispose();
-      });
-      else if (mat) {
-        (mat as THREE.MeshStandardMaterial).map?.dispose?.();
-        mat.dispose();
-      }
+      if (Array.isArray(mat)) mat.forEach((m) => { (m as THREE.MeshStandardMaterial).map?.dispose?.(); m.dispose(); });
+      else if (mat) { (mat as THREE.MeshStandardMaterial).map?.dispose?.(); mat.dispose(); }
     }
   });
   studio.objectTexture?.dispose();
@@ -595,35 +278,20 @@ function disposeScene(studio: StudioScene): void {
   studio.renderer.dispose();
 }
 
-export function PaintStudioScreen({
-  onExit,
-}: {
-  onExit: () => void;
-  sessionId?: string;
-}) {
+export function PaintStudioScreen({ onExit }: { onExit: () => void; sessionId?: string }) {
   useAudioScope();
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const studioRef = useRef<StudioScene | null>(null);
   const rafRef = useRef<number | null>(null);
   const startTimeRef = useRef<number>(0);
-  const soundStateRef = useRef<{
-    lastConveyor: number;
-    lastSpray: number;
-    lastHolder: number;
-    lastFan: number;
-  }>({ lastConveyor: 0, lastSpray: 0, lastHolder: 0, lastFan: 0 });
+  const soundStateRef = useRef<{ lastConveyor: number; lastSpray: number; lastHolder: number; lastFan: number }>({ lastConveyor: 0, lastSpray: 0, lastHolder: 0, lastFan: 0 });
 
   const [selectedObject, setSelectedObject] = useState<ObjectType>('sphere');
   const [selectedPattern, setSelectedPattern] = useState<string>('orange_blue');
   const [phase, setPhase] = useState<Phase>('menu');
   const [stage, setStage] = useState<StageState>({
-    phase: 'menu',
-    label: PHASE_LABELS.menu,
-    layerIndex: -1,
-    layerLabel: '',
-    nozzleHex: '#ffffff',
-    progress: 0,
+    phase: 'menu', label: PHASE_LABELS.menu, layerIndex: -1, layerLabel: '', nozzleHex: '#ffffff', progress: 0,
   });
   const [mutedState, setMutedState] = useState<boolean>(() => isMuted());
   const [showSettings, setShowSettings] = useState(false);
@@ -632,6 +300,15 @@ export function PaintStudioScreen({
   const objectDef = useMemo(() => OBJECT_DEFS[selectedObject], [selectedObject]);
 
   const totalSprayLayers = patternDef.layers.length;
+
+  // Per-layer tracking: which layer the painter has begun (-1 = none/reset)
+  const lastLayerRef = useRef<number>(-1);
+  // Tracks the end-of-spray finish marker
+  const sprayEndRef = useRef<number>(-1);
+  // Tracks the current stage state for sound sync
+  const stageRef = useRef<StageState>({
+    phase: 'menu', label: PHASE_LABELS.menu, layerIndex: -1, layerLabel: '', nozzleHex: '#ffffff', progress: 0,
+  });
 
   const getLayerIndexAt = useCallback((elapsed: number): number => {
     const loadingEnd = 2000;
@@ -662,17 +339,6 @@ export function PaintStudioScreen({
     if (elapsed < dryingEnd) return 'drying';
     return 'showcase';
   }, [phase, totalSprayLayers]);
-
-  const stageRef = useRef<StageState>({
-    phase: 'menu',
-    label: PHASE_LABELS.menu,
-    layerIndex: -1,
-    layerLabel: '',
-    nozzleHex: '#ffffff',
-    progress: 0,
-  });
-  // Which spray layer has been begun in the painter (-1 = none / reset).
-  const lastLayerRef = useRef<number>(-1);
 
   const buildObjectMesh = useCallback((studio: StudioScene, objectType: ObjectType, patternId: string) => {
     const def = OBJECT_DEFS[objectType];
@@ -728,10 +394,9 @@ export function PaintStudioScreen({
     const scale = desiredH / (h || 1);
     mesh.scale.setScalar(scale);
     // The scaled bbox is centred at 0, so the bottom sits at -desiredH/2.
-    // Shift up so the base rests on the spinner disc top (disc centre -0.38,
-    // height 0.08, so its top surface is at -0.34 in holder local space;
+    // Shift up so the base rests on the spinner disc top (disc centre -0.38, height 0.08, so its top surface is at -0.34 in holder local space;
     // objectGroup shares the holder origin).
-    mesh.position.y = desiredH / 2 - 0.34;
+    mesh.position.y = -bbox.min.y * scale;
 
     studio.objectGroup.add(mesh);
     studio.objectMesh = mesh;
@@ -753,9 +418,7 @@ export function PaintStudioScreen({
 
   // Initialise scene once on mount / when object or pattern changes while in menu
   useEffect(() => {
-    if (!studioRef.current) {
-      initScene();
-    }
+    if (!studioRef.current) { initScene(); }
     return () => {
       if (studioRef.current) {
         disposeScene(studioRef.current);
@@ -774,36 +437,22 @@ export function PaintStudioScreen({
   }, [selectedObject, selectedPattern, phase, buildObjectMesh]);
 
   const setStageAndPhase = useCallback((s: StageState) => {
-    stageRef.current = s;
+    // Only update if something actually changed
     setStage((prev) => {
-      if (
-        prev.phase === s.phase &&
-        prev.layerIndex === s.layerIndex &&
-        Math.abs(prev.progress - s.progress) < 0.02
-      ) return prev;
+      if (prev.phase === s.phase && prev.layerIndex === s.layerIndex && Math.abs(prev.progress - s.progress) < 0.02) return prev;
       return s;
     });
     setPhase((prev) => (prev === s.phase ? prev : s.phase));
   }, []);
 
-  const handleSelectObject = (id: ObjectType) => {
-    setSelectedObject(id);
-  };
-
-  const handleSelectPattern = (id: string) => {
-    setSelectedPattern(id);
-  };
+  const handleSelectObject = (id: ObjectType) => { setSelectedObject(id); };
+  const handleSelectPattern = (id: string) => { setSelectedPattern(id); };
 
   const handleStart = useCallback(() => {
     unlockAudio();
     startTimeRef.current = performance.now();
     stageRef.current = {
-      phase: 'loading',
-      label: PHASE_LABELS.loading,
-      layerIndex: -1,
-      layerLabel: '',
-      nozzleHex: '#ffffff',
-      progress: 0,
+      phase: 'loading', label: PHASE_LABELS.loading, layerIndex: -1, layerLabel: '', nozzleHex: '#ffffff', progress: 0,
     };
     setStage(stageRef.current);
     setPhase('loading');
@@ -821,12 +470,7 @@ export function PaintStudioScreen({
   const handleResetToMenu = useCallback(() => {
     startTimeRef.current = 0;
     stageRef.current = {
-      phase: 'menu',
-      label: PHASE_LABELS.menu,
-      layerIndex: -1,
-      layerLabel: '',
-      nozzleHex: '#ffffff',
-      progress: 0,
+      phase: 'menu', label: PHASE_LABELS.menu, layerIndex: -1, layerLabel: '', nozzleHex: '#ffffff', progress: 0,
     };
     setStage(stageRef.current);
     setPhase('menu');
@@ -838,10 +482,9 @@ export function PaintStudioScreen({
       if (studio.objectTexture) studio.objectTexture.needsUpdate = true;
     }
     if (studio) {
-      studio.objectGroup.position.set(0, 0.35, 0);
+      studio.objectGroup.position.set(0, 0.06, 0);
       studio.objectGroup.rotation.set(0, 0, 0);
       studio.showcaseGroup.visible = false;
-      studio.fanRunning = false;
     }
   }, []);
 
@@ -860,44 +503,9 @@ export function PaintStudioScreen({
     const particleData: { pos: THREE.Vector3; vel: THREE.Vector3; life: number }[] = [];
     const MAX_PARTICLES = 700;
     for (let i = 0; i < MAX_PARTICLES; i++) {
-      particleData.push({
-        pos: new THREE.Vector3(0, -10, 0),
-        vel: new THREE.Vector3(),
-        life: 0,
-      });
+      particleData.push({ pos: new THREE.Vector3(0, -10, 0), vel: new THREE.Vector3(), life: 0 });
     }
     let particleIndex = 0;
-
-    const emitParticles = (
-      origin: THREE.Vector3,
-      target: THREE.Vector3,
-      hex: string,
-      count: number,
-      spread = 0.45,
-    ) => {
-      const color = new THREE.Color(hex);
-      const posAttr = studio.particleSystem!.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const colAttr = studio.particleSystem!.geometry.getAttribute('color') as THREE.BufferAttribute;
-      for (let n = 0; n < count; n++) {
-        const p = particleData[particleIndex];
-        p.pos.copy(origin);
-        p.pos.x += (Math.random() - 0.5) * 0.08;
-        p.pos.y += (Math.random() - 0.5) * 0.08;
-        p.pos.z += (Math.random() - 0.5) * 0.08;
-        const dir = new THREE.Vector3().subVectors(target, origin).normalize();
-        p.vel.copy(dir).multiplyScalar(2.2 + Math.random() * 1.2);
-        p.vel.x += (Math.random() - 0.5) * spread;
-        p.vel.y += (Math.random() - 0.5) * spread * 0.6;
-        p.vel.z += (Math.random() - 0.5) * spread;
-        // Slight cone widening mid-flight
-        p.life = 0.55 + Math.random() * 0.3;
-        posAttr.setXYZ(particleIndex, p.pos.x, p.pos.y, p.pos.z);
-        colAttr.setXYZ(particleIndex, color.r, color.g, color.b);
-        particleIndex = (particleIndex + 1) % MAX_PARTICLES;
-      }
-      posAttr.needsUpdate = true;
-      colAttr.needsUpdate = true;
-    };
 
     const loop = () => {
       rafRef.current = requestAnimationFrame(loop);
@@ -955,10 +563,7 @@ export function PaintStudioScreen({
         if (ph === 'drying') label = 'Drying finished coat';
 
         setStageAndPhase({
-          phase: ph,
-          label,
-          layerIndex: layerIdx,
-          layerLabel: activeLayer?.label ?? '',
+          phase: ph, label, layerIndex: layerIdx, layerLabel: activeLayer?.label ?? '',
           nozzleHex: activeLayer?.hex ?? '#ffffff',
           progress: ph === 'spraying' ? sprayProg : ph === 'showcase' || ph === 'drying' ? 1 : 0,
         });
@@ -978,92 +583,23 @@ export function PaintStudioScreen({
           }
         } else if (ph === 'drying' && studioCurrent.patternPainter) {
           // Finish the final layer exactly once at the end of spraying.
-          if (lastLayerRef.current !== -2) {
-            lastLayerRef.current = -2;
+          if (sprayEndRef.current !== -2) {
+            sprayEndRef.current = -2;
             studioCurrent.patternPainter.applyProgress(1);
             if (studioCurrent.objectTexture) studioCurrent.objectTexture.needsUpdate = true;
           }
         }
 
-        // Camera framing per phase
+        // Fixed cinematic camera - object is the hero, no moves or zoom
         const cam = studioCurrent.camera;
-        let targetPos = new THREE.Vector3(0, 2.1, 6.4);
-        let targetLook = new THREE.Vector3(0, 0.95, 0);
-        if (ph === 'loading') {
-          targetPos = new THREE.Vector3(-2.2, 1.9, 5.2);
-          targetLook = new THREE.Vector3(-0.6, 0.7, 0);
-        } else if (ph === 'positioning') {
-          targetPos = new THREE.Vector3(0.8, 1.7, 4.6);
-          targetLook = new THREE.Vector3(0, 0.85, 0);
-        } else if (ph === 'spraying') {
-          targetPos = new THREE.Vector3(0, 1.55, 3.9);
-          targetLook = new THREE.Vector3(0, 0.9, 0);
-        } else if (ph === 'drying') {
-          targetPos = new THREE.Vector3(1.8, 1.8, 4.8);
-          targetLook = new THREE.Vector3(1.2, 0.9, 0);
-        } else if (ph === 'showcase') {
-          targetPos = new THREE.Vector3(3.1, 1.7, 4.4);
-          targetLook = new THREE.Vector3(3.1, 0.9, 0);
-        }
-        const lerpAmt = 1 - Math.pow(0.02, dt); // smooth ~ frame-rate independent
-        cam.position.lerp(targetPos, Math.min(1, lerpAmt));
-        const curLook = new THREE.Vector3();
-        cam.getWorldDirection(curLook);
-        const desiredDir = new THREE.Vector3().subVectors(targetLook, cam.position).normalize();
-        const newDir = curLook.lerp(desiredDir, Math.min(1, lerpAmt));
-        cam.lookAt(cam.position.clone().add(newDir));
+        cam.position.set(0, 1.55, 5.4);
+        cam.lookAt(0, 0.8, 0);
 
         // --- Animation per phase ---
-        const belt = studioCurrent.conveyorBelt;
-        const stripes = studioCurrent.beltStripes;
-        const rollers = studioCurrent.rollers;
-        const disc = studioCurrent.rollerDisc;
-        const clampL = studioCurrent.holder.getObjectByName('clampL') as THREE.Mesh | undefined;
-        const clampR = studioCurrent.holder.getObjectByName('clampR') as THREE.Mesh | undefined;
-        const fanBlades = studioCurrent.fanBlades;
-        const mistMat = studioCurrent.mistMat;
-        const particleMat = studioCurrent.particleSystem?.material as THREE.PointsMaterial | undefined;
 
-        const beltSpeed = ph === 'loading' || ph === 'showcase' ? 1.4 : 0;
-        if (beltSpeed > 0) {
-          for (const st of stripes) {
-            st.position.x += beltSpeed * dt;
-            if (st.position.x > 3.8) st.position.x -= 7.6;
-          }
-          for (const r of rollers) r.rotation.y += beltSpeed * dt * 2.2;
-        }
-
-        void belt;
-
-        // Loading: object rides the conveyor from the left into the holder
-        if (ph === 'loading') {
-          const t = Math.min(1, elapsed / 2000);
-          const eased = 1 - Math.pow(1 - t, 3);
-          studioCurrent.objectGroup.position.x = -2.6 + eased * 2.6;
-          studioCurrent.objectGroup.position.z = 0;
-          studioCurrent.holder.position.x = 0;
-          if (particleMat) particleMat.opacity = 0;
-          if (mistMat) mistMat.opacity = 0;
-        }
-
-        // Positioning: conveyor stops, clamps close, holder starts rotating
-        if (ph === 'positioning') {
-          const t = Math.min(1, (elapsed - 2000) / 2500);
-          const clampClose = Math.min(1, t * 1.6);
-          const clampX = 0.34 - clampClose * 0.10;
-          if (clampL) clampL.position.x = -clampX;
-          if (clampR) clampR.position.x = clampX;
-          studioCurrent.objectGroup.position.x = 0;
-          studioCurrent.objectGroup.rotation.y += dt * 0.9;
-          if (disc) disc.rotation.y += dt * 0.9;
-          if (particleMat) particleMat.opacity = 0;
-          if (mistMat) mistMat.opacity = 0;
-        }
-
-        // Spraying: rotating object, alternating nozzles, particles + mist, paint reveals per layer
+        // Spraying: rotating object, sequential nozzles, particles + mist, paint reveals per layer
         if (ph === 'spraying') {
           studioCurrent.objectGroup.rotation.y += dt * 1.1;
-          if (disc) disc.rotation.y += dt * 1.1;
 
           const nozzleHex = activeLayer?.hex ?? '#ffffff';
           const layerElapsed = (elapsed - 4500) % 2200;
@@ -1072,59 +608,96 @@ export function PaintStudioScreen({
           if (inBurst) {
             // Alternate left/top/right nozzles by time slice
             const slice = Math.floor(((elapsed - 4500) / 2200) * 3) % 3;
-            let from = new THREE.Vector3(-1.45, 1.5, 0);
+            let from = new THREE.Vector3(-1.15, 1.05, 0.45);
             let nozzleObj: THREE.Object3D = studioCurrent.leftNozzle;
             if (slice === 1) {
-              from = new THREE.Vector3(0, 2.3, 0);
+              from = new THREE.Vector3(0, 1.9, 0.35);
               nozzleObj = studioCurrent.topNozzle;
             } else if (slice === 2) {
-              from = new THREE.Vector3(1.45, 1.5, 0);
+              from = new THREE.Vector3(1.15, 1.05, 0.45);
               nozzleObj = studioCurrent.rightNozzle;
             }
-            void nozzleObj;
-            const target = new THREE.Vector3(
-              studioCurrent.objectGroup.position.x,
-              studioCurrent.objectGroup.position.y + 0.45,
-              0,
-            );
-            if (particleMat) particleMat.opacity = 0.95;
-            emitParticles(from, target, nozzleHex, 6, 0.5);
+                        void nozzleObj; // disabled for clean white studio look
+            // Simple particle emit for this slice
+            if (studioCurrent.particleSystem) {
+              const pAttr = studioCurrent.particleSystem.geometry.getAttribute('position') as THREE.BufferAttribute;
+              const cAttr = studioCurrent.particleSystem.geometry.getAttribute('color') as THREE.BufferAttribute;
+              for (let n = 0; n < 6; n++) {
+                const p = particleData[particleIndex];
+                p.pos.copy(from);
+                p.pos.x += (Math.random() - 0.5) * 0.1;
+                p.pos.y += (Math.random() - 0.5) * 0.1;
+                p.pos.z += (Math.random() - 0.5) * 0.1;
+                const dir = new THREE.Vector3().subVectors(new THREE.Vector3(0, 0.65, 0), from).normalize();
+                p.vel.copy(dir).multiplyScalar(2.4 + Math.random() * 0.8);
+                p.pos.z += (Math.random() - 0.5) * 0.2;
+                p.life = 0.4 + Math.random() * 0.2;
+                pAttr.setXYZ(particleIndex, p.pos.x, p.pos.y, p.pos.z);
+                const col = new THREE.Color(nozzleHex);
+                cAttr.setXYZ(particleIndex, col.r, col.g, col.b);
+                particleIndex = (particleIndex + 1) % MAX_PARTICLES;
+              }
+              pAttr.needsUpdate = true;
+              cAttr.needsUpdate = true;
+            }
+            const mistMat = studioCurrent.mistMat;
             if (mistMat) {
-              mistMat.opacity = Math.max(mistMat.opacity, 0.35);
+              mistMat.opacity = Math.max(mistMat.opacity, 0.3);
               mistMat.color.set(nozzleHex);
             }
             if (studioCurrent.mist) {
-              studioCurrent.mist.position.copy(target).add(new THREE.Vector3(0, 0.35, 0.15));
+              studioCurrent.mist.position.set(0, 0.75, 0);
             }
           } else {
-            if (particleMat) particleMat.opacity = Math.max(0, particleMat.opacity - dt * 3);
-            if (mistMat) mistMat.opacity = Math.max(0, mistMat.opacity - dt * 1.5);
+            // fade particles/mist after burst
+            if (studioCurrent.particleSystem) {
+              const pAttr = studioCurrent.particleSystem.geometry.getAttribute('position') as THREE.BufferAttribute;
+              for (let i = 0; i < MAX_PARTICLES; i++) {
+                const p = particleData[i];
+                if (p.life <= 0) continue;
+                p.life -= dt;
+                p.vel.y -= dt * 1.2;
+                p.pos.addScaledVector(p.vel, dt);
+                if (p.life <= 0) p.pos.set(0, -10, 0);
+                pAttr.setXYZ(i, p.pos.x, p.pos.y, p.pos.z);
+              }
+              pAttr.needsUpdate = true;
+            }
+            const mistMat = studioCurrent.mistMat;
+        if (mistMat) mistMat.opacity = Math.max(0, mistMat.opacity - dt * 2);
+            if (studioCurrent.mist) studioCurrent.mist.position.set(0, 0.7, 0);
           }
         } else {
-          if (particleMat) particleMat.opacity = Math.max(0, particleMat.opacity - dt * 4);
-          if (mistMat) mistMat.opacity = Math.max(0, mistMat.opacity - dt * 2);
+          // fade particles/mist when not spraying
+          if (studioCurrent.particleSystem) {
+            const pAttr = studioCurrent.particleSystem.geometry.getAttribute('position') as THREE.BufferAttribute;
+            for (let i = 0; i < MAX_PARTICLES; i++) {
+              const p = particleData[i];
+              if (p.life <= 0) continue;
+              p.life -= dt;
+              p.vel.y -= dt * 1.2;
+              p.pos.addScaledVector(p.vel, dt);
+              if (p.life <= 0) p.pos.set(0, -10, 0);
+              pAttr.setXYZ(i, p.pos.x, p.pos.y, p.pos.z);
+            }
+            pAttr.needsUpdate = true;
+          }
+          const mistMat = studioCurrent.mistMat;
+        if (mistMat) mistMat.opacity = Math.max(0, mistMat.opacity - dt * 2);
+          if (studioCurrent.mist) studioCurrent.mist.position.set(0, 0.7, 0);
         }
 
-        // Drying: fan spins, object moves toward the fan/exit
+        // Drying: object stays centred on turntable, gentle rotation
         if (ph === 'drying') {
-          studioCurrent.fanRunning = true;
-          fanBlades.rotation.z += dt * 9;
-          const t = Math.min(1, (elapsed - (4500 + 2200 * totalSprayLayers)) / 3000);
-          const eased = t * t * (3 - 2 * t);
-          studioCurrent.objectGroup.position.x = eased * 3.1;
+          studioCurrent.objectGroup.position.set(0, 0.06, 0);
           studioCurrent.objectGroup.rotation.y += dt * 0.35;
-          if (disc) disc.rotation.y += dt * 0.35;
-        } else {
-          studioCurrent.fanRunning = false;
         }
 
-        // Showcase: object sits on the podium, slow auto rotation
+        // Showcase: completed object rotates slowly, centred on clean pedestal
         if (ph === 'showcase') {
           studioCurrent.showcaseGroup.visible = true;
-          studioCurrent.objectGroup.position.x = 3.1;
-          studioCurrent.objectGroup.position.y = 0.35;
-          studioCurrent.objectGroup.rotation.y += dt * 0.55;
-          fanBlades.rotation.z += dt * 2.5;
+          studioCurrent.objectGroup.position.set(0, 0.06, 0);
+          studioCurrent.objectGroup.rotation.y += dt * 0.45;
         } else {
           studioCurrent.showcaseGroup.visible = false;
         }
@@ -1133,37 +706,32 @@ export function PaintStudioScreen({
         if (studioCurrent.objectMat) {
           const mat = studioCurrent.objectMat;
           if (ph === 'drying') {
-            mat.clearcoat = Math.min(patternDef.finish.clearcoat, mat.clearcoat + dt * 0.25);
-            mat.roughness = Math.max(patternDef.finish.roughness, mat.roughness - dt * 0.04);
+            mat.clearcoat = Math.min(patternDef.finish.clearcoat, mat.clearcoat + dt * 0.15);
+            mat.roughness = Math.max(patternDef.finish.roughness, mat.roughness - dt * 0.03);
           }
         }
 
-        // Update particle physics
+        // Update particle physics (remaining particles)
         if (studioCurrent.particleSystem) {
-          const posAttr = studioCurrent.particleSystem.geometry.getAttribute('position') as THREE.BufferAttribute;
+          const pAttr = studioCurrent.particleSystem.geometry.getAttribute('position') as THREE.BufferAttribute;
           for (let i = 0; i < MAX_PARTICLES; i++) {
             const p = particleData[i];
             if (p.life <= 0) continue;
             p.life -= dt;
-            p.vel.y -= dt * 1.6; // gravity droop like real overspray
+            p.vel.y -= dt * 1.4;
             p.pos.addScaledVector(p.vel, dt);
             if (p.life <= 0) p.pos.set(0, -10, 0);
-            posAttr.setXYZ(i, p.pos.x, p.pos.y, p.pos.z);
+            pAttr.setXYZ(i, p.pos.x, p.pos.y, p.pos.z);
           }
-          posAttr.needsUpdate = true;
-        }
-
-        // Mist gentle pulse while spraying
-        if (ph === 'spraying' && mistMat && mistMat.opacity > 0) {
-          mistMat.opacity = Math.min(0.55, mistMat.opacity + dt * 0.8);
+          pAttr.needsUpdate = true;
         }
       } else {
         // Menu idle: slow turntable of the white object
         const grp = studioCurrent.objectGroup;
-        grp.rotation.y += dt * 0.4;
-        if (studioCurrent.rollerDisc) studioCurrent.rollerDisc.rotation.y += dt * 0.4;
+        grp.rotation.y += dt * 0.3;
+        if (studioCurrent.holderDisc) studioCurrent.holderDisc.rotation.y += dt * 0.3;
         grp.position.x = 0;
-        grp.position.y = 0.35;
+        grp.position.y = 0.06;
       }
 
       studioCurrent.renderer.render(studioCurrent.scene, studioCurrent.camera);
@@ -1176,6 +744,7 @@ export function PaintStudioScreen({
     };
   }, [getLayerIndexAt, getPhaseAt, getSprayProgressAt, patternDef, setStageAndPhase, totalSprayLayers]);
 
+  // Scene / pattern selected, menu overlay
   const pattern = patternDef;
 
   const handleCanvasClick = () => {
@@ -1217,13 +786,12 @@ export function PaintStudioScreen({
           <p className="font-bold text-white">Sound</p>
           <p className="mt-1">Machine sounds follow the existing BrainRush volume and mute settings.</p>
           <label className="mt-2 flex items-center gap-2">
-            <input type="checkbox" checked={!mutedState} onChange={toggleMute} />
-            Sound on
+            <input type="checkbox" checked={!mutedState} onChange={toggleMute} /> Sound on
           </label>
         </div>
       )}
 
-      <div className="relative min-h-[400px] w-full flex-1 overflow-hidden" onClick={handleCanvasClick} role="button" tabIndex={0} aria-label="Paint chamber" onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleCanvasClick(); }}>
+      <div className="relative min-h-[400px] w-full flex-1 overflow-hidden" onClick={handleCanvasClick} role="button" tabIndex={0} aria-label="Paint chamber">
         <canvas
           ref={canvasRef}
           className="absolute inset-0 block h-full w-full"
@@ -1257,29 +825,12 @@ export function PaintStudioScreen({
           </div>
         )}
 
-        {/* Layer progress dots while spraying */}
-        {phase === 'spraying' && (
-          <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5">
-            {pattern.layers.map((l, i) => (
-              <span
-                key={l.label + i}
-                className="h-2.5 w-2.5 rounded-full ring-1 ring-white/30"
-                style={{
-                  background: l.hex,
-                  opacity: i < stage.layerIndex ? 1 : i === stage.layerIndex ? 0.45 + stage.progress * 0.55 : 0.25,
-                }}
-                title={l.label}
-              />
-            ))}
-          </div>
-        )}
-
         {/* Menu overlay: object + pattern selection (no other controls) */}
         {phase === 'menu' && (
           <div className="absolute inset-0 z-10 overflow-y-auto bg-slate-950/70 p-3" role="dialog" aria-label="Select object and pattern">
             <div className="mx-auto max-w-md">
               <h2 className="mb-1 text-center text-xl font-black text-white">Choose an object</h2>
-              <p className="mb-3 text-center text-sm text-slate-400">A plain white object enters the machine. Pick its shape.</p>
+              <p className="mb-3 text-center text-sm text-slate-400">A plain white object enters the studio. Pick its shape.</p>
               <div className="space-y-2">
                 {OBJECT_ORDER.map((id) => {
                   const o = OBJECT_DEFS[id];
@@ -1333,32 +884,22 @@ export function PaintStudioScreen({
           </div>
         )}
 
-        {/* Running controls: only menu/reset + sound (no gameplay input) */}
-        {phase !== 'menu' && (
-          <div className="absolute right-3 top-12 z-10 flex flex-col gap-2">
-            <button
-              onClick={(e) => { e.stopPropagation(); handleResetToMenu(); }}
-              className="rounded-xl bg-panel/90 px-3 py-1.5 text-xs font-bold text-slate-200 active:scale-95"
-            >
-              New object
-            </button>
-            {phase === 'showcase' && (
-              <button
-                onClick={(e) => { e.stopPropagation(); handleStart(); }}
-                className="rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 px-3 py-1.5 text-xs font-black text-slate-950 active:scale-95"
-              >
-                Paint again
-              </button>
-            )}
+        {/* Layer progress dots while spraying */}
+        {phase === 'spraying' && (
+          <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5">
+            {pattern.layers.map((l, i) => (
+              <span
+                key={l.label + i}
+                className="h-2.5 w-2.5 rounded-full ring-1 ring-white/30"
+                style={{
+                  background: l.hex,
+                  opacity: i < stage.layerIndex ? 1 : i === stage.layerIndex ? 0.45 + stage.progress * 0.55 : 0.25,
+                }}
+                title={l.label}
+              />
+            ))}
           </div>
         )}
-      </div>
-
-      {/* Footer status for screen readers / small screens */}
-      <div className="shrink-0 px-3 py-1.5 text-center text-[11px] text-slate-500" aria-live="polite">
-        {phase === 'menu'
-          ? `Ready: ${objectDef.name} with ${pattern.name}. Tap the chamber to run the machine.`
-          : `${stage.label}${stage.layerLabel ? ` — ${stage.layerLabel}` : ''}`}
       </div>
     </div>
   );
