@@ -1303,7 +1303,7 @@ export function RingExpansionScreen({
                     .toString(16)
                     .padStart(6, '0')}`,
                 }}
-                title="Ring colour"
+                title="Ring colourS"
               />
             ))}
           </div>
