@@ -1,10 +1,9 @@
-
 import { RingExpansionScreen } from '../games/ring-expansion/ringExpansion';
 
-export function RingExpansionPlayScreen({
-  onExit,
-}: {
+export type RingExpansionPlayScreenProps = {
   onExit: () => void;
-}) {
+};
+
+export function RingExpansionPlayScreen({ onExit }: RingExpansionPlayScreenProps) {
   return <RingExpansionScreen onExit={onExit} />;
 }
