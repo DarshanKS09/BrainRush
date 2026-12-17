@@ -1,24 +1,30 @@
 
-/** Ring Expansion - a hollow ring grows by 25% on every bounce and creates concentric rings. */
+/** Ring Expansion - hollow ring grows by 40% in radius per bounce.
+ * Ring thickness remains constant throughout the simulation.
+ */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
+  playSound,
   useAudioScope,
   isMuted as isMutedRef,
   setMuted as setMutedRef,
   unlockAudio,
-  playSound,
   type SoundName,
 } from '../../audio';
 
 type Phase = 'idle' | 'bouncing' | 'complete';
 
 const OUTER_RADIUS = 2.5;
+
+// Fixed tube thickness for the outer, moving and completed rings.
 const RING_THICKNESS = 0.055;
 
-const BALL_START_RADIUS = 0.075;
-const GROWTH_MULTIPLIER = 1.25;
+// This is the outer radius of the moving ring, not its tube thickness.
+const MOVING_RING_START_RADIUS = 0.24;
+
+const GROWTH_MULTIPLIER = 1.40;
 
 const BALL_SPEED = 2.5;
 const MAX_DELTA = 0.016;
@@ -39,6 +45,32 @@ const COLORS = [
 ];
 
 const getColor = (index: number) => COLORS[index % COLORS.length];
+
+// The supplied radius is the OUTER edge of the moving ring.
+// The torus tube radius is always RING_THICKNESS.
+function createMovingRingGeometry(outerRadius: number) {
+  return new THREE.TorusGeometry(
+    outerRadius - RING_THICKNESS,
+    RING_THICKNESS,
+    16,
+    96,
+  );
+}
+
+// Replace the geometry instead of scaling the whole mesh.
+// This increases the ring radius without increasing thickness.
+function replaceMovingRingGeometry(
+  mesh: THREE.Mesh,
+  outerRadius: number,
+) {
+  const oldGeometry = mesh.geometry;
+
+  mesh.geometry = createMovingRingGeometry(outerRadius);
+
+  oldGeometry.dispose();
+
+  mesh.scale.setScalar(1);
+}
 
 function disposeMesh(mesh: THREE.Mesh) {
   mesh.geometry.dispose();
@@ -63,15 +95,19 @@ export function RingExpansionScreen({
   const animationRef = useRef<number | null>(null);
 
   const sceneRef = useRef<THREE.Scene | null>(null);
-  const ballRef = useRef<THREE.Mesh | null>(null);
+  const movingRingRef = useRef<THREE.Mesh | null>(null);
+
   const innerRingsRef = useRef<THREE.Mesh[]>([]);
 
   const phaseRef = useRef<Phase>('idle');
 
+  // Major radius of the current surrounding ring.
   const activeRadiusRef = useRef(OUTER_RADIUS);
-  const ballRadiusRef = useRef(BALL_START_RADIUS);
 
-  const ballPositionRef = useRef(new THREE.Vector2(0, 0));
+  // Outer radius of the moving ring.
+  const movingRadiusRef = useRef(MOVING_RING_START_RADIUS);
+
+  const movingPositionRef = useRef(new THREE.Vector2(0, 0));
   const velocityRef = useRef(new THREE.Vector2(1.7, 1.2));
 
   const ringCountRef = useRef(0);
@@ -104,7 +140,10 @@ export function RingExpansionScreen({
       alpha: false,
     });
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(
+      Math.min(window.devicePixelRatio || 1, 2),
+    );
+
     renderer.shadowMap.enabled = true;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.2;
@@ -112,15 +151,23 @@ export function RingExpansionScreen({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#0a0e1a');
+
     sceneRef.current = scene;
 
+    // Camera faces the circular rings directly.
     const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
     camera.position.set(0, 0, 10);
     camera.lookAt(0, 0, 0);
+
     scene.add(camera);
 
+    // Lighting.
     scene.add(
-      new THREE.HemisphereLight(0xffffff, 0x201238, 1.5),
+      new THREE.HemisphereLight(
+        0xffffff,
+        0x201238,
+        1.5,
+      ),
     );
 
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
@@ -131,6 +178,7 @@ export function RingExpansionScreen({
     purpleLight.position.set(0, 0, 2);
     scene.add(purpleLight);
 
+    // Background glow.
     const backgroundGlow = new THREE.Mesh(
       new THREE.CircleGeometry(3.8, 96),
       new THREE.MeshBasicMaterial({
@@ -145,7 +193,7 @@ export function RingExpansionScreen({
     scene.add(backgroundGlow);
 
     // --------------------------------------------------
-    // STATIONARY OUTER RING
+    // OUTER RING
     // --------------------------------------------------
 
     const outerRing = new THREE.Mesh(
@@ -165,6 +213,7 @@ export function RingExpansionScreen({
       }),
     );
 
+    outerRing.position.set(0, 0, 0);
     scene.add(outerRing);
 
     // --------------------------------------------------
@@ -172,12 +221,7 @@ export function RingExpansionScreen({
     // --------------------------------------------------
 
     const movingRing = new THREE.Mesh(
-      new THREE.TorusGeometry(
-        BALL_START_RADIUS - RING_THICKNESS * 0.45,
-        RING_THICKNESS * 0.45,
-        16,
-        64,
-      ),
+      createMovingRingGeometry(MOVING_RING_START_RADIUS),
       new THREE.MeshPhysicalMaterial({
         color: getColor(1),
         emissive: getColor(1),
@@ -190,10 +234,14 @@ export function RingExpansionScreen({
 
     movingRing.visible = false;
     movingRing.position.set(0, 0, 0.2);
-    scene.add(movingRing);
-    ballRef.current = movingRing;
 
-    // Resize handling
+    scene.add(movingRing);
+    movingRingRef.current = movingRing;
+
+    // --------------------------------------------------
+    // RESPONSIVE SIZE
+    // --------------------------------------------------
+
     const resize = () => {
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
@@ -201,6 +249,7 @@ export function RingExpansionScreen({
       if (!width || !height) return;
 
       renderer.setSize(width, height, false);
+
       camera.aspect = width / height;
 
       camera.position.z = Math.max(
@@ -218,18 +267,22 @@ export function RingExpansionScreen({
     observer.observe(canvas);
 
     // --------------------------------------------------
-    // CREATE ONE COMPLETED CONCENTRIC RING
+    // COMPLETE ONE CONCENTRIC RING
     // --------------------------------------------------
 
     const finishCurrentRing = () => {
       const parentRadius = activeRadiusRef.current;
 
-      // The completed ring touches the inside edge
+      // New ring's OUTER edge touches the inner edge
       // of its surrounding ring.
-      const newRingRadius = parentRadius - 2 * RING_THICKNESS;
+      const newRingRadius =
+        parentRadius - 2 * RING_THICKNESS;
 
       if (newRingRadius <= 2 * RING_THICKNESS) {
-        if (ballRef.current) ballRef.current.visible = false;
+        if (movingRingRef.current) {
+          movingRingRef.current.visible = false;
+        }
+
         setCurrentPhase('complete');
         return;
       }
@@ -254,20 +307,29 @@ export function RingExpansionScreen({
       );
 
       newRing.position.set(0, 0, 0.1);
+
       scene.add(newRing);
       innerRingsRef.current.push(newRing);
 
       ringCountRef.current += 1;
       setRingCount(ringCountRef.current);
 
+      // The newly attached ring becomes the next boundary.
       activeRadiusRef.current = newRingRadius;
 
-      const movingRing = ballRef.current;
-      if (!movingRing) return;
+      const nextRing = movingRingRef.current;
+      if (!nextRing) return;
 
-      ballRadiusRef.current = BALL_START_RADIUS;
-      ballPositionRef.current.set(0, 0);
+      // Start the next moving ring from the centre.
+      movingRadiusRef.current = MOVING_RING_START_RADIUS;
+      movingPositionRef.current.set(0, 0);
 
+      replaceMovingRingGeometry(
+        nextRing,
+        MOVING_RING_START_RADIUS,
+      );
+
+      // Give each new ring a different starting direction.
       const angle = ringCountRef.current * 2.3999632297;
 
       velocityRef.current.set(
@@ -276,46 +338,50 @@ export function RingExpansionScreen({
       );
 
       const nextColor = getColor(ringCountRef.current + 1);
-      const material = movingRing.material as THREE.MeshPhysicalMaterial;
+
+      const material = nextRing.material as THREE.MeshPhysicalMaterial;
 
       material.color.setHex(nextColor);
       material.emissive.setHex(nextColor);
 
-      movingRing.scale.setScalar(1);
-      movingRing.position.set(0, 0, 0.2);
+      nextRing.position.set(0, 0, 0.2);
+      nextRing.rotation.set(0, 0, 0);
+      nextRing.visible = true;
 
-      // Stop when there is no room for another moving ring.
-      if (
-        activeRadiusRef.current <=
-        BALL_START_RADIUS + RING_THICKNESS * 2
-      ) {
-        movingRing.visible = false;
+      // Stop when there is not enough space for
+      // another moving ring to bounce.
+      const availableDistance =
+        activeRadiusRef.current -
+        RING_THICKNESS -
+        MOVING_RING_START_RADIUS;
+
+      if (availableDistance <= BOUNDARY_EPSILON) {
+        nextRing.visible = false;
         setCurrentPhase('complete');
         return;
       }
-
-      movingRing.visible = true;
 
       playSound('attach' as SoundName);
       setCurrentPhase('bouncing');
     };
 
     // --------------------------------------------------
-    // BOUNCING AND GROWTH
+    // BOUNCING AND RADIUS EXPANSION
     // --------------------------------------------------
 
-    const updateBall = (delta: number) => {
-      const movingRing = ballRef.current;
+    const updateMovingRing = (delta: number) => {
+      const movingRing = movingRingRef.current;
       if (!movingRing) return;
 
-      const position = ballPositionRef.current;
+      const position = movingPositionRef.current;
       const velocity = velocityRef.current;
 
-      let radius = ballRadiusRef.current;
+      let radius = movingRadiusRef.current;
+
       const parentRadius = activeRadiusRef.current;
 
-      // The moving object's outer edge must remain
-      // inside the parent's inner boundary.
+      // The moving ring's OUTER edge must remain inside
+      // the surrounding ring's inner boundary.
       const allowedDistance =
         parentRadius -
         RING_THICKNESS -
@@ -327,13 +393,13 @@ export function RingExpansionScreen({
         return;
       }
 
-      // Move the ring.
+      // Move freely between collisions.
       position.x += velocity.x * delta;
       position.y += velocity.y * delta;
 
-      let distance = position.length();
+      const distance = position.length();
 
-      // Collision with the circular boundary.
+      // Detect outward collision with the circular boundary.
       if (
         distance >= allowedDistance &&
         distance > 0 &&
@@ -341,12 +407,17 @@ export function RingExpansionScreen({
       ) {
         const normal = position.clone().normalize();
 
-        // Reflect the movement direction.
-        const dot = velocity.dot(normal);
-        velocity.sub(normal.multiplyScalar(2 * dot));
+        // Place the centre exactly on the old boundary.
+        position.copy(normal).multiplyScalar(allowedDistance);
 
-        // Slight direction variation to create natural
-        // wandering rather than repeating the same path.
+        // Reflect the velocity.
+        const dot = velocity.dot(normal);
+
+        velocity.sub(
+          normal.multiplyScalar(2 * dot),
+        );
+
+        // Small direction change creates natural wandering.
         const variation = (Math.random() - 0.5) * 0.5;
 
         velocity.rotateAround(
@@ -357,36 +428,54 @@ export function RingExpansionScreen({
         velocity.setLength(BALL_SPEED);
 
         // ----------------------------------------------
-        // GROW BY 25% OF THE PREVIOUS SIZE
+        // GROW RADIUS BY 40%
         // ----------------------------------------------
 
-        radius *= GROWTH_MULTIPLIER;
+        const proposedRadius = radius * GROWTH_MULTIPLIER;
 
-        ballRadiusRef.current = radius;
+        // Maximum outer radius that fits inside the parent.
+        // Capping the final expansion prevents the moving
+        // ring from jumping beyond the attachment boundary.
+        const maximumRadius =
+          parentRadius -
+          RING_THICKNESS -
+          BOUNDARY_EPSILON;
+
+        radius = Math.min(
+          proposedRadius,
+          maximumRadius,
+        );
+
+        movingRadiusRef.current = radius;
+
+        // Rebuild the torus geometry.
+        // Tube thickness remains exactly RING_THICKNESS.
+        replaceMovingRingGeometry(
+          movingRing,
+          radius,
+        );
+
         setBounceCount((count) => count + 1);
 
         playSound('contact' as SoundName);
 
-        // Recalculate available space after growth.
+        // Recalculate space after radius expansion.
         const newAllowedDistance =
           parentRadius -
           RING_THICKNESS -
           radius;
 
-        // The moving ring becomes trapped when it can
-        // no longer move freely inside the parent.
-        if (newAllowedDistance <= BOUNDARY_EPSILON) {
+        // The ring is now large enough to attach.
+        if (newAllowedDistance <= BOUNDARY_EPSILON + 0.000001) {
           movingRing.visible = false;
           finishCurrentRing();
           return;
         }
 
-        // Clamp the centre position to the new boundary.
-        distance = Math.min(distance, newAllowedDistance);
-
-        if (distance > 0) {
-          position.setLength(distance);
-        }
+        // Keep the centre inside the new boundary.
+        position.setLength(
+          Math.min(position.length(), newAllowedDistance),
+        );
       }
 
       movingRing.position.set(
@@ -395,18 +484,15 @@ export function RingExpansionScreen({
         0.2,
       );
 
-      // The torus geometry itself is the moving ring.
-      // Scaling it uniformly increases both its radius
-      // and thickness.
-      movingRing.scale.setScalar(
-        radius / BALL_START_RADIUS,
-      );
+      // Never scale the mesh.
+      // Its geometry changes, but the tube thickness does not.
+      movingRing.scale.setScalar(1);
 
-      // Rotate the 3D ring slightly while it moves.
+      // Gentle 3D rotation.
       movingRing.rotation.z += delta * 1.1;
-      movingRing.rotation.x = Math.sin(
-        performance.now() * 0.0007,
-      ) * 0.12;
+
+      movingRing.rotation.x =
+        Math.sin(performance.now() * 0.0007) * 0.12;
     };
 
     // --------------------------------------------------
@@ -432,7 +518,7 @@ export function RingExpansionScreen({
       lastFrameRef.current = now;
 
       if (phaseRef.current === 'bouncing') {
-        updateBall(delta);
+        updateMovingRing(delta);
       }
 
       renderer.render(scene, camera);
@@ -458,7 +544,7 @@ export function RingExpansionScreen({
       renderer.dispose();
 
       sceneRef.current = null;
-      ballRef.current = null;
+      movingRingRef.current = null;
       innerRingsRef.current = [];
       animationRef.current = null;
     };
@@ -469,9 +555,10 @@ export function RingExpansionScreen({
   // --------------------------------------------------
 
   const startSimulation = useCallback(() => {
-    const movingRing = ballRef.current;
+    const movingRing = movingRingRef.current;
     if (!movingRing) return;
 
+    // Remove all previous completed rings.
     innerRingsRef.current.forEach((ring) => {
       sceneRef.current?.remove(ring);
       disposeMesh(ring);
@@ -482,14 +569,21 @@ export function RingExpansionScreen({
     ringCountRef.current = 0;
     activeRadiusRef.current = OUTER_RADIUS;
 
-    ballRadiusRef.current = BALL_START_RADIUS;
-    ballPositionRef.current.set(0, 0);
+    movingRadiusRef.current = MOVING_RING_START_RADIUS;
+    movingPositionRef.current.set(0, 0);
 
-    velocityRef.current.set(1.7, 1.2).setLength(BALL_SPEED);
+    velocityRef.current
+      .set(1.7, 1.2)
+      .setLength(BALL_SPEED);
 
     setRingCount(0);
     setBounceCount(0);
     setShowStart(false);
+
+    replaceMovingRingGeometry(
+      movingRing,
+      MOVING_RING_START_RADIUS,
+    );
 
     const material = movingRing.material as THREE.MeshPhysicalMaterial;
 
@@ -498,7 +592,6 @@ export function RingExpansionScreen({
 
     movingRing.visible = true;
     movingRing.position.set(0, 0, 0.2);
-    movingRing.scale.setScalar(1);
     movingRing.rotation.set(0, 0, 0);
 
     lastFrameRef.current = 0;
@@ -522,22 +615,30 @@ export function RingExpansionScreen({
     ringCountRef.current = 0;
     activeRadiusRef.current = OUTER_RADIUS;
 
-    ballRadiusRef.current = BALL_START_RADIUS;
-    ballPositionRef.current.set(0, 0);
-    velocityRef.current.set(1.7, 1.2).setLength(BALL_SPEED);
+    movingRadiusRef.current = MOVING_RING_START_RADIUS;
+    movingPositionRef.current.set(0, 0);
+
+    velocityRef.current
+      .set(1.7, 1.2)
+      .setLength(BALL_SPEED);
 
     setRingCount(0);
     setBounceCount(0);
 
-    const movingRing = ballRef.current;
+    const movingRing = movingRingRef.current;
 
     if (movingRing) {
       movingRing.visible = false;
       movingRing.position.set(0, 0, 0.2);
-      movingRing.scale.setScalar(1);
       movingRing.rotation.set(0, 0, 0);
 
+      replaceMovingRingGeometry(
+        movingRing,
+        MOVING_RING_START_RADIUS,
+      );
+
       const material = movingRing.material as THREE.MeshPhysicalMaterial;
+
       material.color.setHex(getColor(1));
       material.emissive.setHex(getColor(1));
     }
