@@ -1,4 +1,3 @@
-
 /** Ring Expansion - progressive hollow-ring simulation with automatic country colour distribution. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -21,7 +20,7 @@ const COUNTRY_PATTERNS: CountryPattern[] = [
     id: 'india',
     name: 'India',
     flag: '🇮🇳',
-    colors: [0xff9933, 0xffffff, 0x138808],
+    colors: [0xe87500, 0xffffff, 0x138808],
   },
   {
     id: 'usa',
@@ -153,7 +152,6 @@ function getColorGroupSizes(colorCount: number) {
 }
 
 // India: saffron -> white -> 2 navy-blue rings -> white -> green.
-// Blue rings are inserted into the white group, not appended after green.
 function getPatternColor(
   pattern: CountryPattern,
   ringIndex: number,
@@ -1257,16 +1255,6 @@ export function RingExpansionScreen({
           style={{ touchAction: 'none' }}
           aria-label="Concentric ring expansion simulation"
         />
-
-        {phase !== 'idle' && (
-          <div className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-full border border-purple-400/20 bg-black/60 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-purple-200">
-            {phase === 'complete'
-              ? 'Simulation Complete'
-              : phase === 'starting'
-                ? 'Preparing Simulation'
-                : 'Bouncing and Growing'}
-          </div>
-        )}
 
         {showStart && (
           <div className="absolute inset-0 z-20 flex items-end justify-center pb-8">
