@@ -1,58 +1,9 @@
-/** Ring Expansion - progressive hollow-ring simulation with automatic country colour distribution. */
+/** Ring Expansion - progressive football-image texture distributed across hollow rings. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 
 type Phase = 'idle' | 'starting' | 'bouncing' | 'complete';
-
-type CountryPattern = {
-  id: string;
-  name: string;
-  flag: string;
-  colors: number[];
-};
-
-const INDIA_BLUE = 0x000080;
-const INDIA_BLUE_RING_COUNT = 2;
-
-const COUNTRY_PATTERNS: CountryPattern[] = [
-  {
-    id: 'india',
-    name: 'India',
-    flag: '🇮🇳',
-    colors: [0xe87500, 0xffffff, 0x138808],
-  },
-  {
-    id: 'usa',
-    name: 'United States',
-    flag: '🇺🇸',
-    colors: [0xb22234, 0xffffff, 0x3c3b6e],
-  },
-  {
-    id: 'uk',
-    name: 'United Kingdom',
-    flag: '🇬🇧',
-    colors: [0x012169, 0xffffff, 0xc8102e],
-  },
-  {
-    id: 'canada',
-    name: 'Canada',
-    flag: '🇨🇦',
-    colors: [0xff0000, 0xffffff],
-  },
-  {
-    id: 'australia',
-    name: 'Australia',
-    flag: '🇦🇺',
-    colors: [0x00008b, 0xffffff, 0xff0000],
-  },
-  {
-    id: 'japan',
-    name: 'Japan',
-    flag: '🇯🇵',
-    colors: [0xffffff, 0xbc002d],
-  },
-];
 
 const OUTER_RADIUS = 2.5;
 const RING_THICKNESS = 0.055;
@@ -78,7 +29,7 @@ const MINIMUM_GROWTH_RATE = 0.025;
 const GROWTH_DECAY = 0.90;
 
 // --------------------------------------------------
-// RING CAPACITY AND COLOUR DISTRIBUTION
+// RING CAPACITY
 // --------------------------------------------------
 
 function calculateRingCapacity() {
@@ -110,113 +61,325 @@ function calculateRingCapacity() {
 
 const RING_CAPACITY = calculateRingCapacity();
 
-const HALF_WAY_RADIUS =
-  (OUTER_RADIUS + RING_CAPACITY.finalParentRadius) / 2;
+// --------------------------------------------------
+// FOOTBALL IMAGE GENERATION
+// --------------------------------------------------
 
-// Evenly distribute rings between colour groups.
-function getColorIndexForRing(
-  ringIndex: number,
-  totalRings: number,
-  colorCount: number,
+function tracePolygon(
+  context: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  sides: number,
+  rotation = -Math.PI / 2,
 ) {
-  if (colorCount <= 1 || totalRings <= 0) return 0;
+  context.beginPath();
 
-  const baseGroupSize = Math.floor(totalRings / colorCount);
-  const extraRings = totalRings % colorCount;
+  for (let i = 0; i < sides; i += 1) {
+    const angle = rotation + (i / sides) * Math.PI * 2;
 
-  let remainingIndex = ringIndex;
+    const px = x + Math.cos(angle) * radius;
+    const py = y + Math.sin(angle) * radius;
 
-  for (let colorIndex = 0; colorIndex < colorCount; colorIndex += 1) {
-    const groupSize =
-      baseGroupSize + (colorIndex < extraRings ? 1 : 0);
-
-    if (remainingIndex < groupSize) {
-      return colorIndex;
+    if (i === 0) {
+      context.moveTo(px, py);
+    } else {
+      context.lineTo(px, py);
     }
-
-    remainingIndex -= groupSize;
   }
 
-  return colorCount - 1;
+  context.closePath();
 }
 
-function getColorGroupSizes(colorCount: number) {
-  const total = RING_CAPACITY.totalVisibleRings;
-  const base = Math.floor(total / colorCount);
-  const remainder = total % colorCount;
-
-  return Array.from(
-    { length: colorCount },
-    (_, index) => base + (index < remainder ? 1 : 0),
-  );
-}
-
-// India: saffron -> white -> 2 navy-blue rings -> white -> green.
-function getPatternColor(
-  pattern: CountryPattern,
-  ringIndex: number,
+function drawFootballPatch(
+  context: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  rotation = -Math.PI / 2,
 ) {
-  const totalRings = RING_CAPACITY.totalVisibleRings;
+  tracePolygon(context, x, y, radius, 5, rotation);
 
-  if (pattern.id === 'india') {
-    const groupSizes = getColorGroupSizes(3);
+  context.save();
 
-    const saffronCount = groupSizes[0];
-    const whiteCount = groupSizes[1];
+  context.shadowColor = 'rgba(10, 15, 24, 0.55)';
+  context.shadowBlur = 12;
+  context.shadowOffsetX = 3;
+  context.shadowOffsetY = 5;
 
-    const blueCount =
-      whiteCount >= INDIA_BLUE_RING_COUNT + 2
-        ? INDIA_BLUE_RING_COUNT
-        : 0;
+  const gradient = context.createLinearGradient(
+    x - radius,
+    y - radius,
+    x + radius,
+    y + radius,
+  );
 
-    const whiteBeforeBlue = Math.floor(
-      (whiteCount - blueCount) / 2,
+  gradient.addColorStop(0, '#343b45');
+  gradient.addColorStop(0.35, '#111720');
+  gradient.addColorStop(1, '#05080d');
+
+  context.fillStyle = gradient;
+  context.fill();
+
+  context.restore();
+
+  tracePolygon(context, x, y, radius, 5, rotation);
+
+  context.strokeStyle = 'rgba(20, 27, 36, 0.95)';
+  context.lineWidth = 9;
+  context.stroke();
+
+  tracePolygon(context, x, y, radius * 0.88, 5, rotation);
+
+  context.strokeStyle = 'rgba(220, 227, 233, 0.22)';
+  context.lineWidth = 3;
+  context.stroke();
+}
+
+function createFootballTexture() {
+  const canvas = document.createElement('canvas');
+
+  canvas.width = 1024;
+  canvas.height = 1024;
+
+  const context = canvas.getContext('2d');
+
+  if (!context) {
+    throw new Error('Could not create football texture canvas.');
+  }
+
+  const size = canvas.width;
+  const centerX = size / 2;
+  const centerY = size / 2;
+  const ballRadius = 475;
+
+  context.clearRect(0, 0, size, size);
+
+  // Everything outside this circle remains transparent.
+  context.save();
+
+  context.beginPath();
+  context.arc(centerX, centerY, ballRadius, 0, Math.PI * 2);
+  context.clip();
+
+  // White football surface and lighting.
+  const baseGradient = context.createRadialGradient(
+    centerX - 155,
+    centerY - 195,
+    40,
+    centerX,
+    centerY,
+    ballRadius * 1.12,
+  );
+
+  baseGradient.addColorStop(0, '#ffffff');
+  baseGradient.addColorStop(0.35, '#f0f2f5');
+  baseGradient.addColorStop(0.72, '#cbd1d8');
+  baseGradient.addColorStop(1, '#737d89');
+
+  context.fillStyle = baseGradient;
+  context.fillRect(0, 0, size, size);
+
+  // Football panel seams.
+  for (let row = -4; row <= 4; row += 1) {
+    for (let column = -4; column <= 4; column += 1) {
+      const x =
+        centerX +
+        column * 166 +
+        (Math.abs(row % 2) === 1 ? 83 : 0);
+
+      const y = centerY + row * 144;
+
+      const distance = Math.hypot(
+        x - centerX,
+        y - centerY,
+      );
+
+      if (distance > ballRadius + 100) continue;
+
+      tracePolygon(
+        context,
+        x,
+        y,
+        94,
+        6,
+        Math.PI / 6,
+      );
+
+      context.strokeStyle = 'rgba(75, 86, 100, 0.45)';
+      context.lineWidth = 13;
+      context.stroke();
+
+      tracePolygon(
+        context,
+        x,
+        y,
+        87,
+        6,
+        Math.PI / 6,
+      );
+
+      context.strokeStyle = 'rgba(255, 255, 255, 0.66)';
+      context.lineWidth = 3;
+      context.stroke();
+    }
+  }
+
+  // Central black pentagon.
+  drawFootballPatch(
+    context,
+    centerX,
+    centerY,
+    76,
+    -Math.PI / 2,
+  );
+
+  // Surrounding pentagons.
+  for (let i = 0; i < 5; i += 1) {
+    const angle = -Math.PI / 2 + (i / 5) * Math.PI * 2;
+
+    const x = centerX + Math.cos(angle) * 205;
+    const y = centerY + Math.sin(angle) * 205;
+
+    drawFootballPatch(
+      context,
+      x,
+      y,
+      63,
+      angle + 0.3,
     );
-
-    const whiteStart = saffronCount;
-    const greenStart = saffronCount + whiteCount;
-
-    if (ringIndex < saffronCount) {
-      return pattern.colors[0];
-    }
-
-    if (ringIndex < greenStart) {
-      const whiteOffset = ringIndex - whiteStart;
-
-      if (
-        blueCount > 0 &&
-        whiteOffset >= whiteBeforeBlue &&
-        whiteOffset < whiteBeforeBlue + blueCount
-      ) {
-        return INDIA_BLUE;
-      }
-
-      return pattern.colors[1];
-    }
-
-    return pattern.colors[2];
   }
 
-  const colorIndex = getColorIndexForRing(
-    ringIndex,
-    totalRings,
-    pattern.colors.length,
+  // Smaller outer pentagons.
+  for (let i = 0; i < 10; i += 1) {
+    const angle = -Math.PI / 2 + (i / 10) * Math.PI * 2;
+
+    const x = centerX + Math.cos(angle) * 365;
+    const y = centerY + Math.sin(angle) * 365;
+
+    drawFootballPatch(
+      context,
+      x,
+      y,
+      51,
+      angle,
+    );
+  }
+
+  // Soft football surface shading.
+  const edgeShade = context.createRadialGradient(
+    centerX - 130,
+    centerY - 170,
+    100,
+    centerX,
+    centerY,
+    ballRadius,
   );
 
-  return pattern.colors[colorIndex];
+  edgeShade.addColorStop(0, 'rgba(255,255,255,0)');
+  edgeShade.addColorStop(0.65, 'rgba(35,45,58,0.02)');
+  edgeShade.addColorStop(0.88, 'rgba(20,30,42,0.12)');
+  edgeShade.addColorStop(1, 'rgba(8,14,24,0.42)');
+
+  context.fillStyle = edgeShade;
+  context.fillRect(0, 0, size, size);
+
+  // Subtle highlight.
+  const highlight = context.createRadialGradient(
+    centerX - 185,
+    centerY - 220,
+    10,
+    centerX - 185,
+    centerY - 220,
+    360,
+  );
+
+  highlight.addColorStop(0, 'rgba(255,255,255,0.34)');
+  highlight.addColorStop(1, 'rgba(255,255,255,0)');
+
+  context.fillStyle = highlight;
+  context.fillRect(0, 0, size, size);
+
+  // Football outer edge.
+  context.beginPath();
+  context.arc(centerX, centerY, ballRadius - 3, 0, Math.PI * 2);
+
+  context.strokeStyle = 'rgba(255,255,255,0.85)';
+  context.lineWidth = 12;
+  context.stroke();
+
+  context.restore();
+
+  // Convert the canvas into a reusable Three.js texture.
+  const texture = new THREE.CanvasTexture(canvas);
+
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+
+  return texture;
 }
 
-function getPatternPalette(pattern: CountryPattern) {
-  if (pattern.id === 'india') {
-    return [
-      pattern.colors[0],
-      pattern.colors[1],
-      INDIA_BLUE,
-      pattern.colors[2],
-    ];
-  }
+// --------------------------------------------------
+// FOOTBALL RING MATERIAL
+// --------------------------------------------------
 
-  return pattern.colors;
+function createFootballMaterial(
+  texture: THREE.CanvasTexture,
+) {
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 1,
+    alphaTest: 0.015,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    toneMapped: false,
+  });
+
+  /*
+   * IMPORTANT:
+   *
+   * All rings use the SAME overall football image.
+   *
+   * The texture coordinates are calculated from each
+   * vertex's WORLD POSITION, not the individual ring UVs.
+   *
+   * This means:
+   * - The outer ring displays its matching outer fragment.
+   * - Each inner ring displays its matching inner fragment.
+   * - Moving rings sample the image at their actual position.
+   * - Empty spaces have no geometry, so no image appears there.
+   */
+
+  material.onBeforeCompile = (shader) => {
+    const imageDiameter = (OUTER_RADIUS * 2).toFixed(2);
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <uv_vertex>',
+      `
+        #include <uv_vertex>
+
+        #ifdef USE_MAP
+          vec4 footballWorldPosition =
+            modelMatrix * vec4(position, 1.0);
+
+          vMapUv =
+            footballWorldPosition.xy / ${imageDiameter} + 0.5;
+        #endif
+      `,
+    );
+  };
+
+  material.customProgramCacheKey = () =>
+    'football-world-position-texture-v1';
+
+  return material;
 }
 
 // --------------------------------------------------
@@ -311,10 +474,12 @@ function playTone(
   }
 
   gain.gain.setValueAtTime(0.0001, startTime);
+
   gain.gain.exponentialRampToValueAtTime(
     Math.max(volume, 0.0002),
     startTime + 0.012,
   );
+
   gain.gain.exponentialRampToValueAtTime(0.0001, endTime);
 
   oscillator.connect(gain);
@@ -363,6 +528,7 @@ export function RingExpansionScreen({
   const soundEnabledRef = useRef(true);
 
   const phaseRef = useRef<Phase>('idle');
+
   const activeRadiusRef = useRef(OUTER_RADIUS);
   const movingRadiusRef = useRef(MOVING_RING_START_RADIUS);
 
@@ -375,23 +541,11 @@ export function RingExpansionScreen({
   const finishingRef = useRef(false);
   const lastFrameRef = useRef(0);
 
-  const selectedPatternRef = useRef<CountryPattern>(COUNTRY_PATTERNS[0]);
-
   const [phase, setPhase] = useState<Phase>('idle');
 
   const [showSettings, setShowSettings] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [showStart, setShowStart] = useState(true);
-  const [selectedPatternId, setSelectedPatternId] = useState('india');
-
-  const selectedPattern =
-    COUNTRY_PATTERNS.find((pattern) => pattern.id === selectedPatternId) ??
-    COUNTRY_PATTERNS[0];
-
-  const colorGroupSizes =
-    selectedPattern.id === 'india'
-      ? getColorGroupSizes(3)
-      : getColorGroupSizes(selectedPattern.colors.length);
 
   const setCurrentPhase = useCallback((next: Phase) => {
     phaseRef.current = next;
@@ -444,6 +598,7 @@ export function RingExpansionScreen({
 
   const playTestSound = useCallback(() => {
     const context = unlockAudio();
+
     if (!context) return;
 
     if (context.state === 'running') {
@@ -463,6 +618,7 @@ export function RingExpansionScreen({
 
   useEffect(() => {
     const canvas = canvasRef.current;
+
     if (!canvas) return;
 
     const renderer = new THREE.WebGLRenderer({
@@ -480,23 +636,36 @@ export function RingExpansionScreen({
     renderer.toneMappingExposure = 1.2;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
+    // One shared football image for every ring.
+    const footballTexture = createFootballTexture();
+
+    footballTexture.anisotropy =
+      renderer.capabilities.getMaxAnisotropy();
+
     const scene = new THREE.Scene();
+
     scene.background = new THREE.Color('#0a0e1a');
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+
     camera.position.set(0, 0, 10);
     camera.lookAt(0, 0, 0);
+
     scene.add(camera);
 
     scene.add(new THREE.HemisphereLight(0xffffff, 0x201238, 1.5));
 
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
+
     keyLight.position.set(-3, 5, 8);
+
     scene.add(keyLight);
 
     const purpleLight = new THREE.PointLight(0x8b5cf6, 20, 12);
+
     purpleLight.position.set(0, 0, 2);
+
     scene.add(purpleLight);
 
     const backgroundGlow = new THREE.Mesh(
@@ -510,14 +679,12 @@ export function RingExpansionScreen({
     );
 
     backgroundGlow.position.z = -2;
+
     scene.add(backgroundGlow);
 
+    // --------------------------------------------------
     // OUTER RING
-
-    const initialColor = getPatternColor(
-      selectedPatternRef.current,
-      0,
-    );
+    // --------------------------------------------------
 
     const outerRing = new THREE.Mesh(
       new THREE.TorusGeometry(
@@ -526,44 +693,32 @@ export function RingExpansionScreen({
         20,
         160,
       ),
-      new THREE.MeshPhysicalMaterial({
-        color: initialColor,
-        emissive: initialColor,
-        emissiveIntensity: 0.38,
-        roughness: 0.3,
-        metalness: 0.2,
-        clearcoat: 0.8,
-      }),
+      createFootballMaterial(footballTexture),
     );
 
     scene.add(outerRing);
+
     outerRingRef.current = outerRing;
 
+    // --------------------------------------------------
     // MOVING HOLLOW RING
-
-    const movingColor = getPatternColor(
-      selectedPatternRef.current,
-      1,
-    );
+    // --------------------------------------------------
 
     const movingRing = new THREE.Mesh(
       createMovingRingGeometry(MOVING_RING_START_RADIUS),
-      new THREE.MeshPhysicalMaterial({
-        color: movingColor,
-        emissive: movingColor,
-        emissiveIntensity: 0.45,
-        roughness: 0.25,
-        metalness: 0.2,
-        clearcoat: 1,
-      }),
+      createFootballMaterial(footballTexture),
     );
 
     movingRing.visible = false;
     movingRing.position.set(0, 0, 0.2);
+
     scene.add(movingRing);
+
     movingRingRef.current = movingRing;
 
+    // --------------------------------------------------
     // RESPONSIVE SIZE
+    // --------------------------------------------------
 
     const resize = () => {
       const width = canvas.clientWidth;
@@ -572,6 +727,7 @@ export function RingExpansionScreen({
       if (!width || !height) return;
 
       renderer.setSize(width, height, false);
+
       camera.aspect = width / height;
 
       camera.position.z = Math.max(
@@ -586,16 +742,8 @@ export function RingExpansionScreen({
     resize();
 
     const observer = new ResizeObserver(resize);
+
     observer.observe(canvas);
-
-    const applyRingColor = (mesh: THREE.Mesh, color: number) => {
-      const material = mesh.material as THREE.MeshPhysicalMaterial;
-      material.color.setHex(color);
-      material.emissive.setHex(color);
-    };
-
-    const getCurrentPatternColor = (ringIndex: number) =>
-      getPatternColor(selectedPatternRef.current, ringIndex);
 
     // --------------------------------------------------
     // ATTACH CURRENT RING
@@ -607,7 +755,9 @@ export function RingExpansionScreen({
       finishingRef.current = true;
 
       const parentRadius = activeRadiusRef.current;
-      const newRingRadius = parentRadius - 2 * RING_THICKNESS;
+
+      const newRingRadius =
+        parentRadius - 2 * RING_THICKNESS;
 
       const movingRing = movingRingRef.current;
 
@@ -620,9 +770,7 @@ export function RingExpansionScreen({
         return;
       }
 
-      const newRingIndex = ringCountRef.current + 1;
-      const ringColor = getCurrentPatternColor(newRingIndex);
-
+      // Create a new ring using the SAME football texture.
       const newRing = new THREE.Mesh(
         new THREE.TorusGeometry(
           newRingRadius,
@@ -630,18 +778,13 @@ export function RingExpansionScreen({
           20,
           160,
         ),
-        new THREE.MeshPhysicalMaterial({
-          color: ringColor,
-          emissive: ringColor,
-          emissiveIntensity: 0.4,
-          roughness: 0.28,
-          metalness: 0.25,
-          clearcoat: 0.8,
-        }),
+        createFootballMaterial(footballTexture),
       );
 
       newRing.position.set(0, 0, 0.1);
+
       scene.add(newRing);
+
       innerRingsRef.current.push(newRing);
 
       ringCountRef.current += 1;
@@ -656,11 +799,14 @@ export function RingExpansionScreen({
       }
 
       movingRadiusRef.current = MOVING_RING_START_RADIUS;
+
       movingPositionRef.current.set(0, 0);
 
       growthStageRef.current = 0;
 
-      if (activeRadiusRef.current <= HALF_WAY_RADIUS) {
+      if (activeRadiusRef.current <=
+        (OUTER_RADIUS + RING_CAPACITY.finalParentRadius) / 2
+      ) {
         smallGrowthPhaseRef.current = true;
       }
 
@@ -674,11 +820,6 @@ export function RingExpansionScreen({
       velocityRef.current.set(
         Math.cos(angle) * BALL_SPEED,
         Math.sin(angle) * BALL_SPEED,
-      );
-
-      applyRingColor(
-        movingRing,
-        getCurrentPatternColor(ringCountRef.current + 1),
       );
 
       movingRing.position.set(0, 0, 0.2);
@@ -696,7 +837,9 @@ export function RingExpansionScreen({
       }
 
       finishingRef.current = false;
+
       movingRing.visible = true;
+
       setCurrentPhase('bouncing');
     };
 
@@ -746,7 +889,9 @@ export function RingExpansionScreen({
         );
 
         const variation = (Math.random() - 0.5) * 0.5;
+
         velocity.rotateAround(new THREE.Vector2(0, 0), variation);
+
         velocity.setLength(BALL_SPEED);
 
         const growthRate = getGrowthRate(
@@ -770,7 +915,10 @@ export function RingExpansionScreen({
 
         movingRadiusRef.current = nextRadius;
 
-        replaceMovingRingGeometry(movingRing, nextRadius);
+        replaceMovingRingGeometry(
+          movingRing,
+          nextRadius,
+        );
 
         triggerBounceSound();
 
@@ -779,7 +927,10 @@ export function RingExpansionScreen({
           RING_THICKNESS -
           nextRadius;
 
-        if (newAllowedDistance <= BOUNDARY_EPSILON + 0.000001) {
+        if (
+          newAllowedDistance <=
+          BOUNDARY_EPSILON + 0.000001
+        ) {
           finishCurrentRing();
           return;
         }
@@ -796,7 +947,9 @@ export function RingExpansionScreen({
       );
 
       movingRing.scale.setScalar(1);
+
       movingRing.rotation.z += delta * 1.1;
+
       movingRing.rotation.x =
         Math.sin(performance.now() * 0.0007) * 0.12;
     };
@@ -851,6 +1004,8 @@ export function RingExpansionScreen({
         }
       });
 
+      footballTexture.dispose();
+
       renderer.dispose();
 
       sceneRef.current = null;
@@ -859,41 +1014,11 @@ export function RingExpansionScreen({
       innerRingsRef.current = [];
       animationRef.current = null;
     };
-  }, [setCurrentPhase, triggerAttachmentSound, triggerBounceSound]);
-
-  // --------------------------------------------------
-  // CHANGE COUNTRY
-  // --------------------------------------------------
-
-  const changePattern = useCallback((patternId: string) => {
-    const pattern =
-      COUNTRY_PATTERNS.find((item) => item.id === patternId) ??
-      COUNTRY_PATTERNS[0];
-
-    selectedPatternRef.current = pattern;
-    setSelectedPatternId(pattern.id);
-
-    if (phaseRef.current !== 'idle') return;
-
-    const outerRing = outerRingRef.current;
-    const movingRing = movingRingRef.current;
-
-    if (outerRing) {
-      const color = getPatternColor(pattern, 0);
-      const material = outerRing.material as THREE.MeshPhysicalMaterial;
-
-      material.color.setHex(color);
-      material.emissive.setHex(color);
-    }
-
-    if (movingRing) {
-      const color = getPatternColor(pattern, 1);
-      const material = movingRing.material as THREE.MeshPhysicalMaterial;
-
-      material.color.setHex(color);
-      material.emissive.setHex(color);
-    }
-  }, []);
+  }, [
+    setCurrentPhase,
+    triggerAttachmentSound,
+    triggerBounceSound,
+  ]);
 
   // --------------------------------------------------
   // START SIMULATION
@@ -908,6 +1033,7 @@ export function RingExpansionScreen({
     }
 
     const movingRing = movingRingRef.current;
+
     if (!movingRing) return;
 
     unlockAudio();
@@ -920,9 +1046,11 @@ export function RingExpansionScreen({
     innerRingsRef.current = [];
 
     ringCountRef.current = 0;
+
     activeRadiusRef.current = OUTER_RADIUS;
 
     movingRadiusRef.current = MOVING_RING_START_RADIUS;
+
     movingPositionRef.current.set(0, 0);
 
     velocityRef.current
@@ -935,24 +1063,12 @@ export function RingExpansionScreen({
 
     setShowStart(false);
 
-    const pattern = selectedPatternRef.current;
-
     const outerRing = outerRingRef.current;
 
+    // Restore the outer ring's visibility.
     if (outerRing) {
-      const color = getPatternColor(pattern, 0);
-      const material = outerRing.material as THREE.MeshPhysicalMaterial;
-
-      material.color.setHex(color);
-      material.emissive.setHex(color);
+      outerRing.visible = true;
     }
-
-    const movingColor = getPatternColor(pattern, 1);
-    const movingMaterial =
-      movingRing.material as THREE.MeshPhysicalMaterial;
-
-    movingMaterial.color.setHex(movingColor);
-    movingMaterial.emissive.setHex(movingColor);
 
     replaceMovingRingGeometry(
       movingRing,
@@ -960,6 +1076,7 @@ export function RingExpansionScreen({
     );
 
     movingRing.visible = false;
+
     movingRing.position.set(0, 0, 0.2);
     movingRing.rotation.set(0, 0, 0);
 
@@ -977,6 +1094,7 @@ export function RingExpansionScreen({
       if (phaseRef.current !== 'starting') return;
 
       movingRing.visible = true;
+
       setCurrentPhase('bouncing');
     }, START_DELAY_MS);
   }, [setCurrentPhase, unlockAudio]);
@@ -999,9 +1117,11 @@ export function RingExpansionScreen({
     innerRingsRef.current = [];
 
     ringCountRef.current = 0;
+
     activeRadiusRef.current = OUTER_RADIUS;
 
     movingRadiusRef.current = MOVING_RING_START_RADIUS;
+
     movingPositionRef.current.set(0, 0);
 
     velocityRef.current
@@ -1016,6 +1136,7 @@ export function RingExpansionScreen({
 
     if (movingRing) {
       movingRing.visible = false;
+
       movingRing.position.set(0, 0, 0.2);
       movingRing.rotation.set(0, 0, 0);
 
@@ -1023,35 +1144,18 @@ export function RingExpansionScreen({
         movingRing,
         MOVING_RING_START_RADIUS,
       );
-
-      const color = getPatternColor(
-        selectedPatternRef.current,
-        1,
-      );
-
-      const material = movingRing.material as THREE.MeshPhysicalMaterial;
-
-      material.color.setHex(color);
-      material.emissive.setHex(color);
     }
 
     const outerRing = outerRingRef.current;
 
     if (outerRing) {
-      const color = getPatternColor(
-        selectedPatternRef.current,
-        0,
-      );
-
-      const material = outerRing.material as THREE.MeshPhysicalMaterial;
-
-      material.color.setHex(color);
-      material.emissive.setHex(color);
+      outerRing.visible = true;
     }
 
     lastFrameRef.current = 0;
 
     setCurrentPhase('idle');
+
     setShowStart(true);
   }, [setCurrentPhase]);
 
@@ -1063,6 +1167,7 @@ export function RingExpansionScreen({
     const next = !soundEnabledRef.current;
 
     soundEnabledRef.current = next;
+
     setIsMuted(!next);
   }, []);
 
@@ -1147,74 +1252,30 @@ export function RingExpansionScreen({
             Simulation Settings
           </p>
 
-          <label className="mb-2 block font-semibold text-slate-300">
-            Ring colour pattern
-          </label>
+          <div className="flex items-center gap-3 rounded-xl border border-purple-400/20 bg-slate-900/70 p-3">
+            <span className="text-3xl">⚽</span>
 
-          <select
-            value={selectedPatternId}
-            onChange={(event) => changePattern(event.target.value)}
-            disabled={phase !== 'idle'}
-            className="w-full rounded-xl border border-purple-400/25 bg-slate-900 px-3 py-2.5 text-white outline-none focus:border-purple-400 disabled:opacity-50"
-          >
-            {COUNTRY_PATTERNS.map((pattern) => (
-              <option key={pattern.id} value={pattern.id}>
-                {pattern.flag} {pattern.name}
-              </option>
-            ))}
-          </select>
+            <div>
+              <p className="font-bold text-white">
+                Football Image Texture
+              </p>
 
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <span className="text-slate-400">Colour groups:</span>
-
-            <div className="flex items-center gap-2">
-              {getPatternPalette(selectedPattern).map((color, index) => {
-                const isIndiaBlue =
-                  selectedPattern.id === 'india' &&
-                  color === INDIA_BLUE;
-
-                const count = isIndiaBlue
-                  ? INDIA_BLUE_RING_COUNT
-                  : selectedPattern.id === 'india'
-                    ? colorGroupSizes[
-                    color === selectedPattern.colors[0]
-                      ? 0
-                      : color === selectedPattern.colors[1]
-                        ? 1
-                        : 2
-                    ]
-                    : colorGroupSizes[index];
-
-                return (
-                  <div
-                    key={`${selectedPattern.id}-${index}`}
-                    className="flex flex-col items-center gap-1"
-                    title={`${count} rings`}
-                  >
-                    <span
-                      className="h-5 w-5 rounded-full border border-white/20"
-                      style={{
-                        backgroundColor: `#${color
-                          .toString(16)
-                          .padStart(6, '0')}`,
-                      }}
-                    />
-                    <span className="text-[10px] text-slate-500">
-                      {count}
-                    </span>
-                  </div>
-                );
-              })}
+              <p className="mt-1 text-xs text-slate-400">
+                The image is mapped across the ring surfaces.
+              </p>
             </div>
           </div>
 
-          <p className="mt-2 text-xs text-slate-500">
-            {RING_CAPACITY.totalVisibleRings} total rings, including the outer ring.
-            Colours are divided automatically and evenly.
+          <p className="mt-3 text-xs leading-relaxed text-slate-400">
+            Each ring displays its own fragment of the same
+            football image. Empty spaces between rings remain
+            transparent.
           </p>
 
           <div className="mt-4 border-t border-slate-700 pt-3">
-            <p className="mb-2 font-bold text-white">Sound settings</p>
+            <p className="mb-2 font-bold text-white">
+              Sound settings
+            </p>
 
             <label className="flex cursor-pointer items-center gap-2">
               <input
@@ -1223,6 +1284,7 @@ export function RingExpansionScreen({
                 onChange={toggleMute}
                 className="accent-purple-500"
               />
+
               Enable sound effects
             </label>
 
@@ -1241,7 +1303,7 @@ export function RingExpansionScreen({
 
           {phase !== 'idle' && (
             <p className="mt-3 text-xs text-amber-300">
-              Reset the simulation to change the colour pattern.
+              Reset the simulation to start again.
             </p>
           )}
         </div>
@@ -1253,7 +1315,7 @@ export function RingExpansionScreen({
           ref={canvasRef}
           className="absolute inset-0 block h-full w-full"
           style={{ touchAction: 'none' }}
-          aria-label="Concentric ring expansion simulation"
+          aria-label="Football image formed from expanding hollow rings"
         />
 
         {showStart && (
@@ -1279,34 +1341,19 @@ export function RingExpansionScreen({
         )}
       </div>
 
-      {/* SEPARATE COUNTRY FOOTER */}
+      {/* FOOTBALL TEXTURE FOOTER */}
       {phase !== 'idle' && (
         <div
           className="z-10 flex shrink-0 items-center justify-center gap-3 border-t border-white/5 bg-slate-950/90 px-3 py-3"
           style={{ minHeight: 76 }}
         >
           <span className="text-3xl leading-none">
-            {selectedPattern.flag}
+            ⚽
           </span>
 
           <span className="text-xs font-bold tracking-wider text-white">
-            {selectedPattern.name}
+            FOOTBALL IMAGE TEXTURE
           </span>
-
-          <div className="flex items-center gap-1.5">
-            {getPatternPalette(selectedPattern).map((color, index) => (
-              <span
-                key={`${selectedPattern.id}-footer-${index}`}
-                className="h-3.5 w-3.5 rounded-full border border-white/25 shadow-sm"
-                style={{
-                  backgroundColor: `#${color
-                    .toString(16)
-                    .padStart(6, '0')}`,
-                }}
-                title="Ring colourS"
-              />
-            ))}
-          </div>
         </div>
       )}
     </div>
