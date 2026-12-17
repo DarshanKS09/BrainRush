@@ -1,5 +1,5 @@
 
-/** Ring Expansion - hollow ring grows by 40% in radius per bounce.
+/** Ring Expansion - hollow ring grows by a decreasing percentage per bounce.
  * Ring thickness remains constant throughout the simulation.
  */
 
@@ -18,13 +18,42 @@ type Phase = 'idle' | 'bouncing' | 'complete';
 
 const OUTER_RADIUS = 2.5;
 
-// Fixed tube thickness for the outer, moving and completed rings.
+// Fixed tube thickness for every ring.
 const RING_THICKNESS = 0.055;
 
-// This is the outer radius of the moving ring, not its tube thickness.
+// Outer radius of the moving ring.
 const MOVING_RING_START_RADIUS = 0.24;
 
-const GROWTH_MULTIPLIER = 1.40;
+// Growth percentage for each successive bounce.
+// After 5%, the rate continues decreasing smoothly.
+const GROWTH_RATES = [
+  0.45,
+  0.40,
+  0.30,
+  0.25,
+  0.20,
+  0.17,
+  0.14,
+  0.12,
+  0.10,
+  0.08,
+  0.06,
+  0.05,
+];
+
+const getGrowthRate = (bounceIndex: number) => {
+  if (bounceIndex < GROWTH_RATES.length) {
+    return GROWTH_RATES[bounceIndex];
+  }
+
+  const lastRate = GROWTH_RATES[GROWTH_RATES.length - 1];
+  const extraBounces = bounceIndex - GROWTH_RATES.length + 1;
+
+  return Math.max(
+    0.001,
+    lastRate * Math.pow(0.82, extraBounces),
+  );
+};
 
 const BALL_SPEED = 2.5;
 const MAX_DELTA = 0.016;
@@ -47,7 +76,7 @@ const COLORS = [
 const getColor = (index: number) => COLORS[index % COLORS.length];
 
 // The supplied radius is the OUTER edge of the moving ring.
-// The torus tube radius is always RING_THICKNESS.
+// Tube thickness always remains RING_THICKNESS.
 function createMovingRingGeometry(outerRadius: number) {
   return new THREE.TorusGeometry(
     outerRadius - RING_THICKNESS,
@@ -57,8 +86,8 @@ function createMovingRingGeometry(outerRadius: number) {
   );
 }
 
-// Replace the geometry instead of scaling the whole mesh.
-// This increases the ring radius without increasing thickness.
+// Replace geometry instead of scaling the mesh.
+// This grows the ring without growing its tube thickness.
 function replaceMovingRingGeometry(
   mesh: THREE.Mesh,
   outerRadius: number,
@@ -113,6 +142,9 @@ export function RingExpansionScreen({
   const ringCountRef = useRef(0);
   const lastFrameRef = useRef(0);
 
+  // Growth stage resets whenever a new moving ring starts.
+  const growthStageRef = useRef(0);
+
   const [phase, setPhase] = useState<Phase>('idle');
   const [ringCount, setRingCount] = useState(0);
   const [bounceCount, setBounceCount] = useState(0);
@@ -154,7 +186,7 @@ export function RingExpansionScreen({
 
     sceneRef.current = scene;
 
-    // Camera faces the circular rings directly.
+    // Camera faces the rings directly.
     const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
     camera.position.set(0, 0, 10);
     camera.lookAt(0, 0, 0);
@@ -273,7 +305,7 @@ export function RingExpansionScreen({
     const finishCurrentRing = () => {
       const parentRadius = activeRadiusRef.current;
 
-      // New ring's OUTER edge touches the inner edge
+      // New ring's outer edge touches the inner edge
       // of its surrounding ring.
       const newRingRadius =
         parentRadius - 2 * RING_THICKNESS;
@@ -311,6 +343,9 @@ export function RingExpansionScreen({
       scene.add(newRing);
       innerRingsRef.current.push(newRing);
 
+      // Play attachment sound when the completed ring appears.
+      playSound('attach' as SoundName);
+
       ringCountRef.current += 1;
       setRingCount(ringCountRef.current);
 
@@ -323,6 +358,9 @@ export function RingExpansionScreen({
       // Start the next moving ring from the centre.
       movingRadiusRef.current = MOVING_RING_START_RADIUS;
       movingPositionRef.current.set(0, 0);
+
+      // Reset growth progression for this new ring.
+      growthStageRef.current = 0;
 
       replaceMovingRingGeometry(
         nextRing,
@@ -348,8 +386,8 @@ export function RingExpansionScreen({
       nextRing.rotation.set(0, 0, 0);
       nextRing.visible = true;
 
-      // Stop when there is not enough space for
-      // another moving ring to bounce.
+      // Stop when there is not enough space for another
+      // moving ring to bounce.
       const availableDistance =
         activeRadiusRef.current -
         RING_THICKNESS -
@@ -361,7 +399,6 @@ export function RingExpansionScreen({
         return;
       }
 
-      playSound('attach' as SoundName);
       setCurrentPhase('bouncing');
     };
 
@@ -380,7 +417,7 @@ export function RingExpansionScreen({
 
       const parentRadius = activeRadiusRef.current;
 
-      // The moving ring's OUTER edge must remain inside
+      // Moving ring's outer edge must remain inside
       // the surrounding ring's inner boundary.
       const allowedDistance =
         parentRadius -
@@ -410,14 +447,14 @@ export function RingExpansionScreen({
         // Place the centre exactly on the old boundary.
         position.copy(normal).multiplyScalar(allowedDistance);
 
-        // Reflect the velocity.
+        // Reflect velocity.
         const dot = velocity.dot(normal);
 
         velocity.sub(
           normal.multiplyScalar(2 * dot),
         );
 
-        // Small direction change creates natural wandering.
+        // Small direction variation creates natural wandering.
         const variation = (Math.random() - 0.5) * 0.5;
 
         velocity.rotateAround(
@@ -428,14 +465,19 @@ export function RingExpansionScreen({
         velocity.setLength(BALL_SPEED);
 
         // ----------------------------------------------
-        // GROW RADIUS BY 40%
+        // PROGRESSIVE RADIUS GROWTH
         // ----------------------------------------------
 
-        const proposedRadius = radius * GROWTH_MULTIPLIER;
+        const growthRate = getGrowthRate(
+          growthStageRef.current,
+        );
+
+        growthStageRef.current += 1;
+
+        const proposedRadius =
+          radius * (1 + growthRate);
 
         // Maximum outer radius that fits inside the parent.
-        // Capping the final expansion prevents the moving
-        // ring from jumping beyond the attachment boundary.
         const maximumRadius =
           parentRadius -
           RING_THICKNESS -
@@ -448,8 +490,7 @@ export function RingExpansionScreen({
 
         movingRadiusRef.current = radius;
 
-        // Rebuild the torus geometry.
-        // Tube thickness remains exactly RING_THICKNESS.
+        // Rebuild geometry without changing tube thickness.
         replaceMovingRingGeometry(
           movingRing,
           radius,
@@ -457,15 +498,16 @@ export function RingExpansionScreen({
 
         setBounceCount((count) => count + 1);
 
+        // Bounce sound.
         playSound('contact' as SoundName);
 
-        // Recalculate space after radius expansion.
+        // Recalculate available space after growth.
         const newAllowedDistance =
           parentRadius -
           RING_THICKNESS -
           radius;
 
-        // The ring is now large enough to attach.
+        // Ring is now large enough to attach.
         if (newAllowedDistance <= BOUNDARY_EPSILON + 0.000001) {
           movingRing.visible = false;
           finishCurrentRing();
@@ -473,9 +515,11 @@ export function RingExpansionScreen({
         }
 
         // Keep the centre inside the new boundary.
-        position.setLength(
-          Math.min(position.length(), newAllowedDistance),
-        );
+        const currentDistance = position.length();
+
+        if (currentDistance > newAllowedDistance) {
+          position.setLength(newAllowedDistance);
+        }
       }
 
       movingRing.position.set(
@@ -485,10 +529,10 @@ export function RingExpansionScreen({
       );
 
       // Never scale the mesh.
-      // Its geometry changes, but the tube thickness does not.
+      // Geometry changes, but tube thickness stays fixed.
       movingRing.scale.setScalar(1);
 
-      // Gentle 3D rotation.
+      // Gentle rotation.
       movingRing.rotation.z += delta * 1.1;
 
       movingRing.rotation.x =
@@ -576,6 +620,9 @@ export function RingExpansionScreen({
       .set(1.7, 1.2)
       .setLength(BALL_SPEED);
 
+    // Reset growth progression.
+    growthStageRef.current = 0;
+
     setRingCount(0);
     setBounceCount(0);
     setShowStart(false);
@@ -596,7 +643,9 @@ export function RingExpansionScreen({
 
     lastFrameRef.current = 0;
 
+    // Unlock browser audio on user interaction.
     unlockAudio();
+
     setCurrentPhase('bouncing');
   }, [setCurrentPhase]);
 
@@ -621,6 +670,8 @@ export function RingExpansionScreen({
     velocityRef.current
       .set(1.7, 1.2)
       .setLength(BALL_SPEED);
+
+    growthStageRef.current = 0;
 
     setRingCount(0);
     setBounceCount(0);
@@ -735,7 +786,7 @@ export function RingExpansionScreen({
         />
 
         {phase !== 'idle' && (
-          <div className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-full border border-purple-400/20 bg-black/60 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-purple-200">
+          <div className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 -translate-x-1/2 rounded-full border border-purple-400/20 bg-black/60 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-purple-200">
             {phase === 'complete'
               ? 'Simulation Complete'
               : 'Bouncing and Growing'}
