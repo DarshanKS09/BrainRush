@@ -453,11 +453,10 @@ export default function App() {
           <RingExpansionPlayScreen
             key={route.sessionId}
             ctx={ctx}
-            sessionId={route.sessionId}
             onExit={() => setRoute({ name: 'games' })}
           />
         )}
-        {route.name === 'play' && route.gameId !== 'color_sequence' && route.gameId !== 'reflex_rush' && route.gameId !== 'perfect_second' && route.gameId !== 'maze_race' && route.gameId !== 'focus_rush' && route.gameId !== 'paint_mix' && route.gameId !== 'escape_the_ring' && route.gameId !== 'scissor_split' && (
+        {route.name === 'play' && route.gameId !== 'color_sequence' && route.gameId !== 'reflex_rush' && route.gameId !== 'perfect_second' && route.gameId !== 'maze_race' && route.gameId !== 'focus_rush' && route.gameId !== 'paint_mix' && route.gameId !== 'escape_the_ring' && route.gameId !== 'scissor_split' && route.gameId !== 'crush_master' && route.gameId !== 'ring_expansion' && (
           <PlayScreen
             ctx={ctx}
             sessionId={route.sessionId}

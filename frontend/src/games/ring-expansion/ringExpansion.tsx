@@ -8,11 +8,9 @@ type RingExpansionPhase = 'idle' | 'emerging' | 'travelling' | 'expanding' | 'at
 
 export function RingExpansionScreen({
   ctx: _ctx,
-  sessionId: _sessionId,
   onExit,
 }: {
   ctx: WebAppContext;
-  sessionId: string;
   onExit: () => void;
 }) {
   useAudioScope();
@@ -73,26 +71,25 @@ export function RingExpansionScreen({
     rimLight.position.set(3, 5, -2);
     scene.add(rimLight);
 
-    // Outer ring (stationary, vertical)
+    // Outer ring (stationary, vertical, facing camera)
     const outerRing = new THREE.Mesh(
       new THREE.TorusGeometry(OUTER_RADIUS, 0.1, 16, 64),
       new THREE.MeshPhysicalMaterial({ color: 0xf0f0f0, roughness: 0.3, metalness: 0.2 })
     );
     outerRing.position.y = 0.5;
-    outerRing.rotation.x = Math.PI / 2;
     outerRing.rotation.z = 0;
     outerRing.receiveShadow = true;
     outerRing.castShadow = true;
     scene.add(outerRing);
 
-    // Small ring at centre - same orientation as outer ring
+    // Small ring at centre - same orientation as outer ring, facing camera
     const smallRing = new THREE.Mesh(
       new THREE.TorusGeometry(0.2, 0.08, 8, 32),
       new THREE.MeshPhysicalMaterial({ color: 0xff6b6b, roughness: 0.5, metalness: 0.3 })
     );
     smallRing.position.set(0, 0.5, 0);
     smallRing.visible = false;
-    smallRing.rotation.x = Math.PI / 2;
+    smallRing.rotation.z = 0;
     scene.add(smallRing);
 
     // Animation loop

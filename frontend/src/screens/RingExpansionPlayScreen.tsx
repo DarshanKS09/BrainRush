@@ -1,5 +1,5 @@
 import { RingExpansionScreen } from '../games/ring-expansion/ringExpansion';
 
-export function RingExpansionPlayScreen({ ctx, sessionId, onExit }: { ctx: any; sessionId: string; onExit: () => void }) {
-  return <RingExpansionScreen ctx={ctx} sessionId={sessionId} onExit={onExit} />;
+export function RingExpansionPlayScreen({ ctx, onExit }: { ctx: any; onExit: () => void }) {
+  return <RingExpansionScreen ctx={ctx} onExit={onExit} />;
 }
