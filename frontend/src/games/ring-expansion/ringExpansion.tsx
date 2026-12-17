@@ -13,12 +13,15 @@ type CountryPattern = {
   colors: number[];
 };
 
+const INDIA_BLUE = 0x000080;
+const INDIA_BLUE_RING_COUNT = 2;
+
 const COUNTRY_PATTERNS: CountryPattern[] = [
   {
     id: 'india',
     name: 'India',
     flag: '🇮🇳',
-    colors: [0xff9933, 0xffffff, 0x138808, 0x000080],
+    colors: [0xff9933, 0xffffff, 0x138808],
   },
   {
     id: 'usa',
@@ -61,20 +64,17 @@ const MAX_DELTA = 0.016;
 const BOUNDARY_EPSILON = 0.025;
 const START_DELAY_MS = 2000;
 
-// Growth rates for the first half of the simulation.
 const LARGE_RING_GROWTH = [
   0.45, 0.40, 0.30, 0.25,
   0.20, 0.17, 0.14, 0.12,
   0.10, 0.08, 0.06, 0.05,
 ];
 
-// Growth rates after the halfway point.
 const SMALL_RING_GROWTH = [
   0.20, 0.17, 0.14, 0.12,
   0.10, 0.08, 0.06, 0.05,
 ];
 
-// Never let growth become so small that it looks stopped.
 const MINIMUM_GROWTH_RATE = 0.025;
 const GROWTH_DECAY = 0.90;
 
@@ -114,8 +114,7 @@ const RING_CAPACITY = calculateRingCapacity();
 const HALF_WAY_RADIUS =
   (OUTER_RADIUS + RING_CAPACITY.finalParentRadius) / 2;
 
-// Distribute all rings as evenly as possible between the colours.
-// Example: 10 rings and 3 colours = 4, 3, 3.
+// Evenly distribute rings between colour groups.
 function getColorIndexForRing(
   ringIndex: number,
   totalRings: number,
@@ -142,19 +141,6 @@ function getColorIndexForRing(
   return colorCount - 1;
 }
 
-function getPatternColor(
-  pattern: CountryPattern,
-  ringIndex: number,
-) {
-  const colorIndex = getColorIndexForRing(
-    ringIndex,
-    RING_CAPACITY.totalVisibleRings,
-    pattern.colors.length,
-  );
-
-  return pattern.colors[colorIndex];
-}
-
 function getColorGroupSizes(colorCount: number) {
   const total = RING_CAPACITY.totalVisibleRings;
   const base = Math.floor(total / colorCount);
@@ -164,6 +150,75 @@ function getColorGroupSizes(colorCount: number) {
     { length: colorCount },
     (_, index) => base + (index < remainder ? 1 : 0),
   );
+}
+
+// India: saffron -> white -> 2 navy-blue rings -> white -> green.
+// Blue rings are inserted into the white group, not appended after green.
+function getPatternColor(
+  pattern: CountryPattern,
+  ringIndex: number,
+) {
+  const totalRings = RING_CAPACITY.totalVisibleRings;
+
+  if (pattern.id === 'india') {
+    const groupSizes = getColorGroupSizes(3);
+
+    const saffronCount = groupSizes[0];
+    const whiteCount = groupSizes[1];
+
+    const blueCount =
+      whiteCount >= INDIA_BLUE_RING_COUNT + 2
+        ? INDIA_BLUE_RING_COUNT
+        : 0;
+
+    const whiteBeforeBlue = Math.floor(
+      (whiteCount - blueCount) / 2,
+    );
+
+    const whiteStart = saffronCount;
+    const greenStart = saffronCount + whiteCount;
+
+    if (ringIndex < saffronCount) {
+      return pattern.colors[0];
+    }
+
+    if (ringIndex < greenStart) {
+      const whiteOffset = ringIndex - whiteStart;
+
+      if (
+        blueCount > 0 &&
+        whiteOffset >= whiteBeforeBlue &&
+        whiteOffset < whiteBeforeBlue + blueCount
+      ) {
+        return INDIA_BLUE;
+      }
+
+      return pattern.colors[1];
+    }
+
+    return pattern.colors[2];
+  }
+
+  const colorIndex = getColorIndexForRing(
+    ringIndex,
+    totalRings,
+    pattern.colors.length,
+  );
+
+  return pattern.colors[colorIndex];
+}
+
+function getPatternPalette(pattern: CountryPattern) {
+  if (pattern.id === 'india') {
+    return [
+      pattern.colors[0],
+      pattern.colors[1],
+      INDIA_BLUE,
+      pattern.colors[2],
+    ];
+  }
+
+  return pattern.colors;
 }
 
 // --------------------------------------------------
@@ -325,8 +380,6 @@ export function RingExpansionScreen({
   const selectedPatternRef = useRef<CountryPattern>(COUNTRY_PATTERNS[0]);
 
   const [phase, setPhase] = useState<Phase>('idle');
-  const [ringCount, setRingCount] = useState(0);
-  const [bounceCount, setBounceCount] = useState(0);
 
   const [showSettings, setShowSettings] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -337,9 +390,10 @@ export function RingExpansionScreen({
     COUNTRY_PATTERNS.find((pattern) => pattern.id === selectedPatternId) ??
     COUNTRY_PATTERNS[0];
 
-  const colorGroupSizes = getColorGroupSizes(
-    selectedPattern.colors.length,
-  );
+  const colorGroupSizes =
+    selectedPattern.id === 'india'
+      ? getColorGroupSizes(3)
+      : getColorGroupSizes(selectedPattern.colors.length);
 
   const setCurrentPhase = useCallback((next: Phase) => {
     phaseRef.current = next;
@@ -593,7 +647,6 @@ export function RingExpansionScreen({
       innerRingsRef.current.push(newRing);
 
       ringCountRef.current += 1;
-      setRingCount(ringCountRef.current);
 
       triggerAttachmentSound();
 
@@ -604,14 +657,11 @@ export function RingExpansionScreen({
         return;
       }
 
-      // Prepare the next moving ring.
       movingRadiusRef.current = MOVING_RING_START_RADIUS;
       movingPositionRef.current.set(0, 0);
 
-      // Each new moving ring gets its own decreasing growth sequence.
       growthStageRef.current = 0;
 
-      // Switch to the smaller growth schedule after halfway.
       if (activeRadiusRef.current <= HALF_WAY_RADIUS) {
         smallGrowthPhaseRef.current = true;
       }
@@ -682,7 +732,6 @@ export function RingExpansionScreen({
 
       const distance = position.length();
 
-      // Detect an outward collision with the parent ring.
       if (
         distance >= allowedDistance &&
         distance > 0 &&
@@ -690,22 +739,18 @@ export function RingExpansionScreen({
       ) {
         const normal = position.clone().normalize();
 
-        // Keep the moving ring exactly on the collision boundary.
         position.copy(normal).multiplyScalar(allowedDistance);
 
         const dot = velocity.dot(normal);
 
-        // Reflect velocity.
         velocity.sub(
           normal.clone().multiplyScalar(2 * dot),
         );
 
-        // Slight direction variation for natural movement.
         const variation = (Math.random() - 0.5) * 0.5;
         velocity.rotateAround(new THREE.Vector2(0, 0), variation);
         velocity.setLength(BALL_SPEED);
 
-        // Calculate the next growth percentage.
         const growthRate = getGrowthRate(
           smallGrowthPhaseRef.current,
           growthStageRef.current,
@@ -715,7 +760,6 @@ export function RingExpansionScreen({
 
         const proposedRadius = radius * (1 + growthRate);
 
-        // Never allow the moving ring to exceed the parent boundary.
         const maximumRadius =
           parentRadius -
           RING_THICKNESS -
@@ -728,10 +772,8 @@ export function RingExpansionScreen({
 
         movingRadiusRef.current = nextRadius;
 
-        // Replace geometry instead of scaling the mesh.
         replaceMovingRingGeometry(movingRing, nextRadius);
 
-        setBounceCount((count) => count + 1);
         triggerBounceSound();
 
         const newAllowedDistance =
@@ -739,13 +781,11 @@ export function RingExpansionScreen({
           RING_THICKNESS -
           nextRadius;
 
-        // The moving ring has reached the maximum possible size.
         if (newAllowedDistance <= BOUNDARY_EPSILON + 0.000001) {
           finishCurrentRing();
           return;
         }
 
-        // Keep the centre position inside the newly reduced boundary.
         if (position.length() > newAllowedDistance) {
           position.setLength(newAllowedDistance);
         }
@@ -872,7 +912,6 @@ export function RingExpansionScreen({
     const movingRing = movingRingRef.current;
     if (!movingRing) return;
 
-    // Unlock audio directly from the user's click.
     unlockAudio();
 
     innerRingsRef.current.forEach((ring) => {
@@ -896,8 +935,6 @@ export function RingExpansionScreen({
     smallGrowthPhaseRef.current = false;
     finishingRef.current = false;
 
-    setRingCount(0);
-    setBounceCount(0);
     setShowStart(false);
 
     const pattern = selectedPatternRef.current;
@@ -936,7 +973,6 @@ export function RingExpansionScreen({
       clearTimeout(startTimeoutRef.current);
     }
 
-    // Two-second delay without a visible countdown.
     startTimeoutRef.current = setTimeout(() => {
       startTimeoutRef.current = null;
 
@@ -977,9 +1013,6 @@ export function RingExpansionScreen({
     growthStageRef.current = 0;
     smallGrowthPhaseRef.current = false;
     finishingRef.current = false;
-
-    setRingCount(0);
-    setBounceCount(0);
 
     const movingRing = movingRingRef.current;
 
@@ -1137,25 +1170,43 @@ export function RingExpansionScreen({
             <span className="text-slate-400">Colour groups:</span>
 
             <div className="flex items-center gap-2">
-              {selectedPattern.colors.map((color, index) => (
-                <div
-                  key={`${selectedPattern.id}-${index}`}
-                  className="flex flex-col items-center gap-1"
-                  title={`${colorGroupSizes[index]} rings`}
-                >
-                  <span
-                    className="h-5 w-5 rounded-full border border-white/20"
-                    style={{
-                      backgroundColor: `#${color
-                        .toString(16)
-                        .padStart(6, '0')}`,
-                    }}
-                  />
-                  <span className="text-[10px] text-slate-500">
-                    {colorGroupSizes[index]}
-                  </span>
-                </div>
-              ))}
+              {getPatternPalette(selectedPattern).map((color, index) => {
+                const isIndiaBlue =
+                  selectedPattern.id === 'india' &&
+                  color === INDIA_BLUE;
+
+                const count = isIndiaBlue
+                  ? INDIA_BLUE_RING_COUNT
+                  : selectedPattern.id === 'india'
+                    ? colorGroupSizes[
+                    color === selectedPattern.colors[0]
+                      ? 0
+                      : color === selectedPattern.colors[1]
+                        ? 1
+                        : 2
+                    ]
+                    : colorGroupSizes[index];
+
+                return (
+                  <div
+                    key={`${selectedPattern.id}-${index}`}
+                    className="flex flex-col items-center gap-1"
+                    title={`${count} rings`}
+                  >
+                    <span
+                      className="h-5 w-5 rounded-full border border-white/20"
+                      style={{
+                        backgroundColor: `#${color
+                          .toString(16)
+                          .padStart(6, '0')}`,
+                      }}
+                    />
+                    <span className="text-[10px] text-slate-500">
+                      {count}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -1217,12 +1268,6 @@ export function RingExpansionScreen({
           </div>
         )}
 
-        {phase !== 'idle' && (
-          <div className="pointer-events-none absolute left-1/2 top-14 z-10 -translate-x-1/2 rounded-full bg-black/50 px-4 py-1.5 text-xs font-semibold text-slate-200">
-            Rings: {ringCount} · Bounces: {bounceCount}
-          </div>
-        )}
-
         {showStart && (
           <div className="absolute inset-0 z-20 flex items-end justify-center pb-8">
             <button
@@ -1260,9 +1305,8 @@ export function RingExpansionScreen({
             {selectedPattern.name}
           </span>
 
-          {/* Small colour logo beside the country name */}
           <div className="flex items-center gap-1.5">
-            {selectedPattern.colors.map((color, index) => (
+            {getPatternPalette(selectedPattern).map((color, index) => (
               <span
                 key={`${selectedPattern.id}-footer-${index}`}
                 className="h-3.5 w-3.5 rounded-full border border-white/25 shadow-sm"
@@ -1271,7 +1315,7 @@ export function RingExpansionScreen({
                     .toString(16)
                     .padStart(6, '0')}`,
                 }}
-                title={`${colorGroupSizes[index]} rings`}
+                title="Ring colour"
               />
             ))}
           </div>
