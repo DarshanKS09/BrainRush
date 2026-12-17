@@ -84,8 +84,8 @@ export function GamesScreen({
     setStartError('');
     try {
       playSound('start');
-      // Client-only game (no server session): open directly.
-      if (selected.id === 'crush_master') {
+      // Client-only games (no server session): open directly.
+      if (selected.id === 'crush_master' || selected.id === 'ring_expansion') {
         haptic('success');
         onStart(selected.id, `local-${selected.id}`);
         return;
