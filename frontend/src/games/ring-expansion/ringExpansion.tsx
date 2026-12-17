@@ -62,33 +62,17 @@ const BOUNDARY_EPSILON = 0.025;
 const START_DELAY_MS = 2000;
 
 const LARGE_RING_GROWTH = [
-  0.45,
-  0.40,
-  0.30,
-  0.25,
-  0.20,
-  0.17,
-  0.14,
-  0.12,
-  0.10,
-  0.08,
-  0.06,
-  0.05,
+  0.45, 0.40, 0.30, 0.25,
+  0.20, 0.17, 0.14, 0.12,
+  0.10, 0.08, 0.06, 0.05,
 ];
 
 const SMALL_RING_GROWTH = [
-  0.20,
-  0.17,
-  0.14,
-  0.12,
-  0.10,
-  0.08,
-  0.06,
-  0.05,
+  0.20, 0.17, 0.14, 0.12,
+  0.10, 0.08, 0.06, 0.05,
 ];
 
-// Calculate how many inner rings can actually be created.
-// The outer boundary is also included in the visible ring total.
+// Calculate the actual number of rings the simulation can create.
 function calculateRingCapacity() {
   let parentRadius = OUTER_RADIUS;
   let completedInnerRings = 0;
@@ -96,9 +80,7 @@ function calculateRingCapacity() {
   while (true) {
     const nextRadius = parentRadius - 2 * RING_THICKNESS;
 
-    if (nextRadius <= 2 * RING_THICKNESS) {
-      break;
-    }
+    if (nextRadius <= 2 * RING_THICKNESS) break;
 
     completedInnerRings += 1;
     parentRadius = nextRadius;
@@ -108,9 +90,7 @@ function calculateRingCapacity() {
       RING_THICKNESS -
       MOVING_RING_START_RADIUS;
 
-    if (availableDistance <= BOUNDARY_EPSILON) {
-      break;
-    }
+    if (availableDistance <= BOUNDARY_EPSILON) break;
   }
 
   return {
@@ -122,13 +102,11 @@ function calculateRingCapacity() {
 
 const RING_CAPACITY = calculateRingCapacity();
 
-// Halfway is measured by radial progress from the original
-// outer radius to the smallest final parent radius.
+// Halfway through the complete radial contraction.
 const HALF_WAY_RADIUS =
   (OUTER_RADIUS + RING_CAPACITY.finalParentRadius) / 2;
 
-// Divide all visible rings as evenly as possible among the
-// country's colours. Each colour receives one continuous block.
+// Divide the complete ring count evenly between colour groups.
 function getColorIndexForRing(
   ringIndex: number,
   totalRings: number,
@@ -168,8 +146,8 @@ function getPatternColor(
   return pattern.colors[colorIndex];
 }
 
-// Growth stages progress globally. They do not restart for
-// every new moving ring.
+// Growth percentage changes with every bounce.
+// It starts at 45% or 20%, depending on simulation progress.
 function getGrowthRate(
   isSmallPhase: boolean,
   growthStage: number,
@@ -225,7 +203,7 @@ function disposeMesh(mesh: THREE.Mesh) {
 }
 
 // --------------------------------------------------
-// WEB AUDIO
+// AUDIO
 // --------------------------------------------------
 
 function playTone(
@@ -258,10 +236,7 @@ function playTone(
     Math.max(volume, 0.0002),
     startTime + 0.012,
   );
-  gain.gain.exponentialRampToValueAtTime(
-    0.0001,
-    endTime,
-  );
+  gain.gain.exponentialRampToValueAtTime(0.0001, endTime);
 
   oscillator.connect(gain);
   gain.connect(context.destination);
@@ -317,11 +292,11 @@ export function RingExpansionScreen({
 
   const ringCountRef = useRef(0);
 
-  // One continuous growth progression across the simulation.
-  const largeGrowthStageRef = useRef(0);
-  const smallGrowthStageRef = useRef(0);
-  const smallGrowthPhaseRef = useRef(false);
+  // IMPORTANT: growth stage belongs to the current moving ring.
+  // It resets when that ring attaches and the next one starts.
+  const growthStageRef = useRef(0);
 
+  const smallGrowthPhaseRef = useRef(false);
   const finishingRef = useRef(false);
   const lastFrameRef = useRef(0);
 
@@ -358,7 +333,6 @@ export function RingExpansionScreen({
         audioContextRef.current = context;
       }
 
-      // Resume immediately from the actual user interaction.
       if (context.state === 'suspended') {
         void context.resume();
       }
@@ -438,10 +412,7 @@ export function RingExpansionScreen({
     camera.lookAt(0, 0, 0);
 
     scene.add(camera);
-
-    scene.add(
-      new THREE.HemisphereLight(0xffffff, 0x201238, 1.5),
-    );
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x201238, 1.5));
 
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
     keyLight.position.set(-3, 5, 8);
@@ -464,12 +435,12 @@ export function RingExpansionScreen({
     backgroundGlow.position.z = -2;
     scene.add(backgroundGlow);
 
-    // --------------------------------------------------
     // OUTER RING
-    // --------------------------------------------------
 
-    const initialPattern = selectedPatternRef.current;
-    const initialColor = getPatternColor(initialPattern, 0);
+    const initialColor = getPatternColor(
+      selectedPatternRef.current,
+      0,
+    );
 
     const outerRing = new THREE.Mesh(
       new THREE.TorusGeometry(
@@ -491,11 +462,12 @@ export function RingExpansionScreen({
     scene.add(outerRing);
     outerRingRef.current = outerRing;
 
-    // --------------------------------------------------
     // MOVING HOLLOW RING
-    // --------------------------------------------------
 
-    const movingColor = getPatternColor(initialPattern, 1);
+    const movingColor = getPatternColor(
+      selectedPatternRef.current,
+      1,
+    );
 
     const movingRing = new THREE.Mesh(
       createMovingRingGeometry(MOVING_RING_START_RADIUS),
@@ -515,9 +487,7 @@ export function RingExpansionScreen({
     scene.add(movingRing);
     movingRingRef.current = movingRing;
 
-    // --------------------------------------------------
     // RESPONSIVE SIZE
-    // --------------------------------------------------
 
     const resize = () => {
       const width = canvas.clientWidth;
@@ -544,7 +514,6 @@ export function RingExpansionScreen({
 
     const applyRingColor = (mesh: THREE.Mesh, color: number) => {
       const material = mesh.material as THREE.MeshPhysicalMaterial;
-
       material.color.setHex(color);
       material.emissive.setHex(color);
     };
@@ -557,7 +526,7 @@ export function RingExpansionScreen({
     };
 
     // --------------------------------------------------
-    // COMPLETE ONE CONCENTRIC RING
+    // ATTACH CURRENT RING
     // --------------------------------------------------
 
     const finishCurrentRing = () => {
@@ -566,9 +535,7 @@ export function RingExpansionScreen({
       finishingRef.current = true;
 
       const parentRadius = activeRadiusRef.current;
-
-      const newRingRadius =
-        parentRadius - 2 * RING_THICKNESS;
+      const newRingRadius = parentRadius - 2 * RING_THICKNESS;
 
       const movingRing = movingRingRef.current;
 
@@ -581,8 +548,6 @@ export function RingExpansionScreen({
         return;
       }
 
-      // Index 0 is the outer ring.
-      // The first completed inner ring is index 1.
       const newRingIndex = ringCountRef.current + 1;
       const ringColor = getCurrentPatternColor(newRingIndex);
 
@@ -619,9 +584,18 @@ export function RingExpansionScreen({
         return;
       }
 
-      // Prepare the next moving ring at the centre.
+      // Start the next moving ring at the centre.
       movingRadiusRef.current = MOVING_RING_START_RADIUS;
       movingPositionRef.current.set(0, 0);
+
+      // CRITICAL FIX:
+      // Reset the bounce-growth progression for this new ring.
+      growthStageRef.current = 0;
+
+      // Switch to the 20% schedule after radial halfway.
+      if (activeRadiusRef.current <= HALF_WAY_RADIUS) {
+        smallGrowthPhaseRef.current = true;
+      }
 
       replaceMovingRingGeometry(
         movingRing,
@@ -635,8 +609,6 @@ export function RingExpansionScreen({
         Math.sin(angle) * BALL_SPEED,
       );
 
-      // Give the next moving ring the colour assigned
-      // to its position in the complete colour distribution.
       applyRingColor(
         movingRing,
         getCurrentPatternColor(ringCountRef.current + 1),
@@ -656,23 +628,13 @@ export function RingExpansionScreen({
         return;
       }
 
-      // Activate the smaller growth phase once the
-      // simulation crosses its actual radial midpoint.
-      if (
-        !smallGrowthPhaseRef.current &&
-        activeRadiusRef.current <= HALF_WAY_RADIUS
-      ) {
-        smallGrowthPhaseRef.current = true;
-        smallGrowthStageRef.current = 0;
-      }
-
       finishingRef.current = false;
       movingRing.visible = true;
       setCurrentPhase('bouncing');
     };
 
     // --------------------------------------------------
-    // BOUNCING AND RADIUS EXPANSION
+    // BOUNCING AND EXPANSION
     // --------------------------------------------------
 
     const updateMovingRing = (delta: number) => {
@@ -725,22 +687,14 @@ export function RingExpansionScreen({
 
         velocity.setLength(BALL_SPEED);
 
-        // Growth phase and growth stage are global.
-        // A new ring does not restart the percentage.
-        const isSmallPhase = smallGrowthPhaseRef.current;
-
+        // Each bounce uses the next percentage in this ring's
+        // sequence. New rings reset this sequence in finishCurrentRing.
         const growthRate = getGrowthRate(
-          isSmallPhase,
-          isSmallPhase
-            ? smallGrowthStageRef.current
-            : largeGrowthStageRef.current,
+          smallGrowthPhaseRef.current,
+          growthStageRef.current,
         );
 
-        if (isSmallPhase) {
-          smallGrowthStageRef.current += 1;
-        } else {
-          largeGrowthStageRef.current += 1;
-        }
+        growthStageRef.current += 1;
 
         const proposedRadius = radius * (1 + growthRate);
 
@@ -756,10 +710,10 @@ export function RingExpansionScreen({
 
         movingRadiusRef.current = radius;
 
+        // Replace geometry to preserve the hollow ring's thickness.
         replaceMovingRingGeometry(movingRing, radius);
 
         setBounceCount((count) => count + 1);
-
         triggerBounceSound();
 
         const newAllowedDistance =
@@ -784,7 +738,6 @@ export function RingExpansionScreen({
       );
 
       movingRing.scale.setScalar(1);
-
       movingRing.rotation.z += delta * 1.1;
 
       movingRing.rotation.x =
@@ -852,7 +805,7 @@ export function RingExpansionScreen({
   }, [setCurrentPhase, triggerAttachmentSound, triggerBounceSound]);
 
   // --------------------------------------------------
-  // CHANGE COUNTRY PATTERN
+  // CHANGE COUNTRY
   // --------------------------------------------------
 
   const changePattern = useCallback((patternId: string) => {
@@ -886,7 +839,7 @@ export function RingExpansionScreen({
   }, []);
 
   // --------------------------------------------------
-  // START SIMULATION
+  // START
   // --------------------------------------------------
 
   const startSimulation = useCallback(() => {
@@ -900,7 +853,6 @@ export function RingExpansionScreen({
     const movingRing = movingRingRef.current;
     if (!movingRing) return;
 
-    // Unlock audio synchronously from the button click.
     unlockAudio();
 
     innerRingsRef.current.forEach((ring) => {
@@ -920,10 +872,8 @@ export function RingExpansionScreen({
       .set(1.7, 1.2)
       .setLength(BALL_SPEED);
 
-    largeGrowthStageRef.current = 0;
-    smallGrowthStageRef.current = 0;
+    growthStageRef.current = 0;
     smallGrowthPhaseRef.current = false;
-
     finishingRef.current = false;
 
     setRingCount(0);
@@ -943,7 +893,6 @@ export function RingExpansionScreen({
     }
 
     const movingColor = getPatternColor(pattern, 1);
-
     const movingMaterial =
       movingRing.material as THREE.MeshPhysicalMaterial;
 
@@ -961,13 +910,13 @@ export function RingExpansionScreen({
 
     lastFrameRef.current = 0;
 
-    // Two-second silent delay. No countdown.
     setCurrentPhase('starting');
 
     if (startTimeoutRef.current !== null) {
       clearTimeout(startTimeoutRef.current);
     }
 
+    // Exactly two seconds, without a visible countdown.
     startTimeoutRef.current = setTimeout(() => {
       startTimeoutRef.current = null;
 
@@ -1005,10 +954,8 @@ export function RingExpansionScreen({
       .set(1.7, 1.2)
       .setLength(BALL_SPEED);
 
-    largeGrowthStageRef.current = 0;
-    smallGrowthStageRef.current = 0;
+    growthStageRef.current = 0;
     smallGrowthPhaseRef.current = false;
-
     finishingRef.current = false;
 
     setRingCount(0);
@@ -1058,7 +1005,7 @@ export function RingExpansionScreen({
   }, [setCurrentPhase]);
 
   // --------------------------------------------------
-  // MUTE CONTROL
+  // MUTE
   // --------------------------------------------------
 
   const toggleMute = useCallback(() => {
@@ -1209,7 +1156,7 @@ export function RingExpansionScreen({
 
           <p className="mt-2 text-xs text-slate-500">
             {RING_CAPACITY.totalVisibleRings} total rings, including the outer ring.
-            Colours are distributed automatically and evenly.
+            Colours are divided automatically and evenly.
           </p>
 
           <div className="mt-4 border-t border-slate-700 pt-3">
@@ -1246,7 +1193,7 @@ export function RingExpansionScreen({
         </div>
       )}
 
-      {/* SIMULATION AREA */}
+      {/* CANVAS: RINGS ONLY */}
       <div className="relative min-h-0 flex-1 overflow-hidden">
         <canvas
           ref={canvasRef}
@@ -1255,7 +1202,6 @@ export function RingExpansionScreen({
           aria-label="Concentric ring expansion simulation"
         />
 
-        {/* STATUS */}
         {phase !== 'idle' && (
           <div className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-full border border-purple-400/20 bg-black/60 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-purple-200">
             {phase === 'complete'
@@ -1272,17 +1218,6 @@ export function RingExpansionScreen({
           </div>
         )}
 
-        {/* COUNTRY FLAG */}
-        {phase !== 'idle' && (
-          <div className="pointer-events-none absolute bottom-24 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1 rounded-xl border border-white/10 bg-black/45 px-4 py-2">
-            <span className="text-3xl">{selectedPattern.flag}</span>
-            <span className="text-xs font-bold tracking-wider text-white">
-              {selectedPattern.name}
-            </span>
-          </div>
-        )}
-
-        {/* START */}
         {showStart && (
           <div className="absolute inset-0 z-20 flex items-end justify-center pb-8">
             <button
@@ -1294,9 +1229,8 @@ export function RingExpansionScreen({
           </div>
         )}
 
-        {/* RESTART */}
         {phase === 'complete' && (
-          <div className="absolute bottom-7 left-1/2 z-20 -translate-x-1/2">
+          <div className="absolute bottom-5 left-1/2 z-20 -translate-x-1/2">
             <button
               onClick={resetSimulation}
               className="rounded-xl border border-purple-300/30 bg-purple-600 px-7 py-3 font-bold text-white shadow-lg active:scale-95"
@@ -1306,6 +1240,22 @@ export function RingExpansionScreen({
           </div>
         )}
       </div>
+
+      {/* SEPARATE FOOTER: COUNTRY LABEL NEVER OVERLAPS CANVAS */}
+      {phase !== 'idle' && (
+        <div
+          className="z-10 flex shrink-0 flex-col items-center justify-center gap-1 border-t border-white/5 bg-slate-950/90 py-3"
+          style={{ minHeight: 76 }}
+        >
+          <span className="text-3xl leading-none">
+            {selectedPattern.flag}
+          </span>
+
+          <span className="text-xs font-bold tracking-wider text-white">
+            {selectedPattern.name}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
