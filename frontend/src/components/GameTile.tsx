@@ -137,15 +137,6 @@ function CrushMasterIcon({ className }: IconProps) {
 }
 
 
-function PaintStudioIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4 4h16v12H4z"/>
-      <path d="M8 20h8M12 16v4"/>
-      <path d="M7 11c2-3 3-3 5 0s3 3 5 0"/>
-    </svg>
-  );
-}
 
 function ScissorsIcon({ className }: IconProps) {
   return (
@@ -169,8 +160,7 @@ const GAME_ICONS: Record<string, React.ComponentType<IconProps>> = {
   paint_mix: PaintMixIcon,
   escape_the_ring: EscapeTheRingIcon,
   crush_master: CrushMasterIcon,
-  paint_studio: PaintStudioIcon,
-};
+  };
 
 function DefaultIcon({ className }: IconProps) {
   return (

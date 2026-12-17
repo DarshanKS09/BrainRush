@@ -50,11 +50,7 @@ export type SoundName =
   | 'paintPour'
   | 'paintStir'
   | 'paintReveal'
-  | 'sprayConveyor'
-  | 'sprayPositioner'
-  | 'sprayGun'
-  | 'sprayHolder'
-  | 'sprayFan';
+  
 
 export interface ToneSpec {
   /** Starting frequency in Hzs. */
@@ -457,63 +453,7 @@ export const SOUNDS: Record<SoundName, SoundSpec> = {
     minGapMs: 800,
   },
 
-  // --- Paint Studio spray machine (all synthesized, no files needed) -------
-  sprayConveyor: {
-    // Low conveyor motor rumble with roller whine and belt hiss.
-    tones: [
-      { freq: 84, to: 70, dur: 0.68, type: 'sawtooth', gain: 0.26 },
-      { freq: 168, to: 140, dur: 0.68, type: 'triangle', gain: 0.16 },
-      { freq: 290, to: 250, dur: 0.58, type: 'sine', gain: 0.09, delay: 0.04 },
-    ],
-    noises: [
-      { dur: 0.62, gain: 0.14, filter: 420, q: 0.7 },
-      { dur: 0.24, gain: 0.08, filter: 1500, q: 0.9, delay: 0.12 },
-    ],
-    level: 0.46,
-    minGapMs: 560,
-  },
-  sprayPositioner: {
-    // Servo clamp: short actuator whir, clunk, settle.
-    tones: [
-      { freq: 240, to: 110, dur: 0.24, type: 'sawtooth', gain: 0.28 },
-      { freq: 640, to: 420, dur: 0.16, type: 'triangle', gain: 0.14, delay: 0.02 },
-      { freq: 92, to: 55, dur: 0.16, type: 'sine', gain: 0.32, delay: 0.2 },
-    ],
-    noises: [{ dur: 0.1, gain: 0.16, filter: 1100, q: 1.0, delay: 0.19 }],
-    level: 0.5,
-    minGapMs: 240,
-  },
-  sprayGun: {
-    // Pneumatic spray: air hiss and mist atomisation. Replayed while spraying.
-    tones: [{ freq: 1850, to: 1420, dur: 0.62, type: 'sine', gain: 0.1 }],
-    noises: [
-      { dur: 0.66, gain: 0.32, filter: 3900, q: 0.8 },
-      { dur: 0.66, gain: 0.18, filter: 2100, q: 1.0 },
-    ],
-    level: 0.52,
-    minGapMs: 560,
-  },
-  sprayHolder: {
-    // Rotating holder drive: soft geared whir.
-    tones: [
-      { freq: 126, to: 172, dur: 0.66, type: 'triangle', gain: 0.18 },
-      { freq: 252, to: 344, dur: 0.66, type: 'sine', gain: 0.1 },
-    ],
-    noises: [{ dur: 0.66, gain: 0.09, filter: 620, q: 0.8 }],
-    level: 0.38,
-    minGapMs: 560,
-  },
-  sprayFan: {
-    // Drying fan: broad whoosh.
-    tones: [{ freq: 150, to: 190, dur: 0.66, type: 'triangle', gain: 0.14 }],
-    noises: [
-      { dur: 0.66, gain: 0.2, filter: 850, q: 0.55 },
-      { dur: 0.5, gain: 0.12, filter: 2800, q: 0.7, delay: 0.08 },
-    ],
-    level: 0.42,
-    minGapMs: 560,
-  },
-};
+  };
 
 /** Playback tone for a Color Sequence pad index. */
 export const COLOR_TONES: SoundName[] = ['colorRed', 'colorGreen', 'colorBlue', 'colorYellow'];

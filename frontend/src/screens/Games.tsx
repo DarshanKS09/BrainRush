@@ -56,14 +56,15 @@ export function GamesScreen({
           playable: true,
           difficulties: [],
         };
-        const paintStudio: GameInfo = {
-          id: 'paint_studio',
-          title: 'Paint Studio',
-          description: 'Pick a shape and a pattern. Watch the spray machine paint it for you.',
+
+        const ringExpansion: GameInfo = {
+          id: 'ring_expansion',
+          title: 'Ring Expansion',
+          description: 'Automated 3D ring expansion simulation.',
           playable: true,
           difficulties: [],
         };
-        const extraGames = [crushMaster, paintStudio].filter(
+        const extraGames = [crushMaster, ringExpansion].filter(
           (g) => !clientGames.some((x) => x.id === g.id),
         );
         setGames([...clientGames, ...extraGames]);
@@ -83,8 +84,8 @@ export function GamesScreen({
     setStartError('');
     try {
       playSound('start');
-      // Paint Studio / Crush Master are client-only games (no server session): open directly.
-      if (selected.id === 'crush_master' || selected.id === 'paint_studio') {
+      // Client-only game (no server session): open directly.
+      if (selected.id === 'crush_master') {
         haptic('success');
         onStart(selected.id, `local-${selected.id}`);
         return;
@@ -253,7 +254,6 @@ function GameDetailsPanel({
                 focus_rush: '🎯',
                 paint_mix: '🖌️',
                 crush_master: '🔨',
-                paint_studio: '🎨',
                 escape_the_ring: '⭕',
               } as Record<string, string>)[game.id] ?? '🎲'}
             </span>

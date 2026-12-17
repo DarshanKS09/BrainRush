@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
-import { type WebAppContext, launchStartParam } from './telegram';
+import { useEffect, useMemo, useState } from 'react';
+import { initWebApp, type WebAppContext } from './telegram';
 import { api, ApiError } from './api';
 import { BottomNav, type Tab } from './components/BottomNav';
-import { Loading, ErrorNotice } from './components/ui';
 import { HomeScreen } from './screens/Home';
 import { GamesScreen } from './screens/Games';
 import { PlayScreen } from './screens/Play';
@@ -13,15 +12,18 @@ import { MazePlayScreen } from './screens/MazePlay';
 import FocusPlayScreen from './screens/FocusPlay';
 import { PaintMixPlayScreen } from './screens/PaintMixPlayScreen';
 import { EscapeTheRingScreen } from './screens/EscapeRing';
-import { CrushMasterScreen } from './screens/CrushMaster';
-import { PaintStudioScreen } from './screens/PaintStudio';
+import { CrushMasterScreen } from './screens/CrushMaster';
 import { ScissorSplitScreen } from './screens/ScissorSplit';
 import { LeaderboardScreen } from './screens/Leaderboard';
 import { ProfileScreen } from './screens/Profile';
 import { HistoryScreen } from './screens/History';
 import { MatchesScreen } from './screens/Matches';
+import { RingExpansionPlayScreen } from './screens/RingExpansionPlayScreen';
+
+
 import { MatchDetailScreen } from './screens/MatchDetail';
 import { MatchSetupScreen } from './screens/MatchSetup';
+
 
 type Route =
   | { name: Exclude<Tab, 'play'> }
@@ -60,90 +62,33 @@ function clearPendingReferral(): void {
 }
 
 export default function App() {
-  const [ctx, setCtx] = useState<WebAppContext>({ initData: '', user: null, displayName: 'Guest', isTelegram: false, isDevMock: false, startParam: null });
-
-  // Initialize the WebApp context after the component mounts, after React's dispatcher is set up.
-  // The Telegram WebApp SDK may interfere with React's internal state during initialization,
-  // so we use useEffect instead of useMemo to ensure hooks are called inside a valid component context.
-  useEffect(() => {
-    const initialize = async () => {
-      const wa = window.Telegram?.WebApp;
-      if (!wa) {
-        setCtx({ initData: '', user: null, displayName: 'Guest', isTelegram: false, isDevMock: false, startParam: null });
-        return;
-      }
-      try {
-        wa.ready();
-        wa.expand();
-      } catch {
-        /* older clients: non-fatal */
-      }
-      const user = wa.initDataUnsafe?.user ?? null;
-      const displayName =
-        [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || 'Player';
-      const startParam = launchStartParam(wa.initDataUnsafe?.start_param, window.location.search);
-      const initData = wa.initData || '';
-      setCtx({ initData, user, displayName, isTelegram: true, isDevMock: false, startParam });
-      console.debug(
-        `[diag] initWebApp: initData present=${initData.length > 0} length=${initData.length} hasUser=${user !== null}`,
-      );
-    };
-    initialize();
-  }, []);
-
-  // ctx is set by useState and useEffect
-  // No useMemo needed - ctx is the state variable directly
-  // The dispatcher is guaranteed set up by the time this runs (useEffect after mount)
-  // Remove useMemo to avoid redeclaring the ctx variable
-
-
+  const ctx: WebAppContext = useMemo(() => initWebApp(), []);
   const [route, setRoute] = useState<Route>({ name: 'home' });
   const [referralNotice, setReferralNotice] = useState<{ kind: 'success' | 'ineligible'; text: string } | null>(null);
   const [matchNotice, setMatchNotice] = useState<string | null>(null);
-  // `m-` launch params are match invites, never referral codes (referral alphabet excludes `-`). Match joins happen once per launch and are never persisted, so a completed match can never reopen by accident.
+  // `m-` launch params are match invites, never referral codes (referral
+  // alphabet excludes `-`). Match joins happen once per launch and are
+  // never persisted, so a completed match can never reopen by accident.
   const startParam = ctx.startParam;
   const matchToken = startParam && startParam.startsWith('m-') ? startParam : null;
   const referralParam = startParam && !startParam.startsWith('m-') ? startParam : null;
-  // A referral code pending attribution. Screens that auto-register (dashboard/history via get_verified_identity) must NOT run before the claim settles: registration first would make a genuine newcomer look like an existing user and forfeit both bonuses permanently.
+  // A referral code pending attribution. Screens that auto-register
+  // (dashboard/history via get_verified_identity) must NOT run before the
+  // claim settles: registration first would make a genuine newcomer look
+  // like an existing user and forfeit both bonuses permanently.
   const [pendingCode] = useState<string | null>(() => referralParam ?? readPendingReferral());
   const [claimDone, setClaimDone] = useState(pendingCode === null);
   const [claimFailed, setClaimFailed] = useState(false);
   const [claimAttempt, setClaimAttempt] = useState(0);
-  const [appInitializing, setAppInitializing] = useState(true);
-  const [initError, setInitError] = useState<string | null>(null);
-  // Token consumed by match auto-join (set only once an attempt settles). Starts null:
-  // matchToken is unknown until ctx arrives via effect, so useState(matchToken===null) would latch true.
-  const [consumedMatchToken, setConsumedMatchToken] = useState<string | null>(null);
 
-  // [diag] TEMPORARY: first-launch auth initialization start. initData is auth INPUT sent per request as X-Telegram-Init-Data — length only.
+  // [diag] TEMPORARY: first-launch auth initialization start. initData is
+  // auth INPUT sent per request as X-Telegram-Init-Data — length only.
   useEffect(() => {
     console.debug(
       `[diag] App auth init start: initDataLength=${ctx.initData.length} isDevMock=${ctx.isDevMock} pendingReferral=${pendingCode !== null} matchInvite=${matchToken !== null}`,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    if (!ctx.initData && !ctx.isDevMock) {
-      setAppInitializing(false);
-      setInitError("Open this app from Telegram using the Open BrainRush button to play with your account.");
-      return;
-    }
-
-    const initCheck = setTimeout(() => {
-      if (!cancelled && !ctx.initData && !ctx.isDevMock) {
-        setInitError("Failed to initialize Telegram WebApp. Please try again.");
-        setAppInitializing(false);
-      }
-    }, 5000);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(initCheck);
-    };
-  }, [ctx.initData, ctx.isDevMock]);
 
   useEffect(() => {
     if (!pendingCode || !ctx.initData || claimDone) return;
@@ -166,7 +111,8 @@ export default function App() {
       .catch((e: unknown) => {
         if (cancelled) return;
         if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
-          // Ineligible (existing user, self-referral, repeat) or unknown code: nothing to retry, no private details exposed.
+          // Ineligible (existing user, self-referral, repeat) or unknown
+          // code: nothing to retry, no private details exposed.
           clearPendingReferral();
           setReferralNotice({
             kind: 'ineligible',
@@ -177,7 +123,8 @@ export default function App() {
           });
           setClaimDone(true);
         } else {
-          // Network/server error: keep the token and stay gated so a retry can still attribute this genuinely new user.
+          // Network/server error: keep the token and stay gated so a
+          // retry can still attribute this genuinely new user.
           setClaimFailed(true);
         }
       });
@@ -186,20 +133,42 @@ export default function App() {
     };
   }, [ctx, pendingCode, claimDone, claimAttempt]);
 
-  // Match invite auto-join (effect hoisted above initData guard; runs once per launch after claim settles, token never persisted).
+  if (!ctx.initData && !ctx.isDevMock) {
+    return (
+      <div className="app-bg min-h-screen text-white">
+        <div className="mx-auto max-w-md px-4 pb-24 pt-10">
+          <div className="rounded-3xl bg-panel p-6 text-center shadow-card">
+            <div className="text-4xl" aria-hidden>
+              🎮
+            </div>
+            <h1 className="mt-2 text-xl font-bold">BrainRush Arcade</h1>
+            <p className="mt-2 text-sm text-slate-300">
+              Open this app from Telegram using the <b>Open BrainRush</b> button to play with
+              your account.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Match invite auto-join: once per launch, after any referral claim
+  // settles (a newcomer opening a match link has no referral pending).
+  // The token is consumed immediately and never stored.
+  const [matchJoined, setMatchJoined] = useState(matchToken === null);
   useEffect(() => {
-    if (!matchToken || !ctx.initData || consumedMatchToken === matchToken || !claimDone) return;
+    if (!matchToken || !ctx.initData || matchJoined || !claimDone) return;
     let cancelled = false;
     api
       .matchJoinByToken(ctx.initData, matchToken)
       .then((v) => {
         if (cancelled) return;
-        setConsumedMatchToken(matchToken);
+        setMatchJoined(true);
         setRoute({ name: 'match', matchId: v.match_id });
       })
       .catch((e: unknown) => {
         if (cancelled) return;
-        setConsumedMatchToken(matchToken);
+        setMatchJoined(true);
         setMatchNotice(
           e instanceof ApiError && e.status === 404
             ? 'That match invite is invalid or expired.'
@@ -212,25 +181,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [ctx.initData, matchToken, consumedMatchToken, claimDone]);
-
-  if (!ctx.initData && !ctx.isDevMock) {
-    return (
-      <div className="app-bg min-h-screen text-white">
-        <div className="mx-auto max-w-md px-4 pb-24 pt-10">
-          <div className="rounded-3xl bg-panel p-6 text-center shadow-card">
-            <div className="text-4xl" aria-hidden>
-              🎮
-            </div>
-            <h1 className="mt-2 text-xl font-bold">BrainRush Arcade</h1>
-            <p className="mt-2 text-sm text-slate-300">
-              Open this app from Telegram using the <b>Open BrainRush</b> button to play with your account.
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  }, [ctx.initData, matchToken, matchJoined, claimDone]);
 
   const tab: Tab =
     route.name === 'play' || route.name === 'play-match' || route.name === 'matches' || route.name === 'match' || route.name === 'setup-match'
@@ -242,26 +193,6 @@ export default function App() {
   // While a referral claim is unsettled, show a splash instead of the app:
   // any screen would auto-register via /api/me and void a newcomer's bonus.
   if (pendingCode && !claimDone) {
-    // Show loading/error state during initial app bootstrap
-    if (appInitializing) {
-      return (
-        <div className="app-bg min-h-screen text-white">
-          <div className="mx-auto max-w-md px-4 pb-24 pt-10">
-            <div className="rounded-3xl bg-panel p-6 text-center shadow-card">
-              <div className="text-4xl" aria-hidden>
-                🧠
-              </div>
-              <h1 className="mt-2 text-xl font-bold">BrainRush Arcade</h1>
-              {initError ? (
-                <ErrorNotice message={initError} onRetry={() => window.location.reload()} />
-              ) : (
-                <Loading label="Loading your arcade…" />
-              )}
-            </div>
-          </div>
-        </div>
-      );
-    }
     return (
       <div className="app-bg min-h-screen text-white">
         <div className="mx-auto max-w-md px-4 pb-24 pt-10">
@@ -290,7 +221,7 @@ export default function App() {
                       clearPendingReferral();
                       setClaimDone(true);
                     }}
-                    className="flex-1 rounded-xl bg-navy py-2.5 text-sm font-bold text-slate-400 active:scale-95"
+                    className="flex-1 rounded-xl bg-navy py-2.5 text-sm font-bold text-slate-300 active:scale-95"
                   >
                     Continue without bonus
                   </button>
@@ -324,7 +255,10 @@ export default function App() {
 
         {referralNotice && (
           <div
-            className={`mb-3 rounded-2xl border p-3 text-center ${referralNotice.kind === 'success' ? 'border-neon-cyan/30 bg-cyan-500/10' : 'border-amber-400/30 bg-amber-500/10'}`}
+            className={`mb-3 rounded-2xl border p-3 text-center ${referralNotice.kind === 'success'
+              ? 'border-neon-cyan/30 bg-cyan-500/10'
+              : 'border-amber-400/30 bg-amber-500/10'
+              }`}
             role="status"
           >
             <p className="text-sm font-semibold text-white">{referralNotice.text}</p>
@@ -429,15 +363,7 @@ export default function App() {
             onReplay={(sessionId) => setRoute({ name: 'play', gameId: 'maze_race', sessionId })}
           />
         )}
-        {route.name === 'play-match' &&
-        route.gameId !== 'color_sequence' &&
-        route.gameId !== 'reflex_rush' &&
-        route.gameId !== 'perfect_second' &&
-        route.gameId !== 'maze_race' &&
-        route.gameId !== 'focus_rush' &&
-        route.gameId !== 'paint_mix' &&
-        route.gameId !== 'escape_the_ring' &&
-        (
+        {route.name === 'play-match' && route.gameId !== 'color_sequence' && route.gameId !== 'reflex_rush' && route.gameId !== 'perfect_second' && route.gameId !== 'maze_race' && route.gameId !== 'focus_rush' && route.gameId !== 'paint_mix' && route.gameId !== 'escape_the_ring' && (
           <PlayScreen
             ctx={ctx}
             sessionId={route.sessionId}
@@ -515,13 +441,6 @@ export default function App() {
             onExit={() => setRoute({ name: 'games' })}
           />
         )}
-        {route.name === 'play' && route.gameId === 'paint_studio' && (
-          <PaintStudioScreen
-            key={route.sessionId}
-            sessionId={route.sessionId}
-            onExit={() => setRoute({ name: 'games' })}
-          />
-        )}
         {route.name === 'play' && route.gameId === 'scissor_split' && (
           <ScissorSplitScreen
             key={route.sessionId}
@@ -530,18 +449,15 @@ export default function App() {
             onExit={() => setRoute({ name: 'games' })}
           />
         )}
-        {route.name === 'play' &&
-        route.gameId !== 'color_sequence' &&
-        route.gameId !== 'reflex_rush' &&
-        route.gameId !== 'perfect_second' &&
-        route.gameId !== 'maze_race' &&
-        route.gameId !== 'focus_rush' &&
-        route.gameId !== 'paint_mix' &&
-        route.gameId !== 'escape_the_ring' &&
-        route.gameId !== 'scissor_split' &&
-        route.gameId !== 'crush_master' &&
-        route.gameId !== 'paint_studio' &&
-        (
+        {route.name === 'play' && route.gameId === 'ring_expansion' && (
+          <RingExpansionPlayScreen
+            key={route.sessionId}
+            ctx={ctx}
+            sessionId={route.sessionId}
+            onExit={() => setRoute({ name: 'games' })}
+          />
+        )}
+        {route.name === 'play' && route.gameId !== 'color_sequence' && route.gameId !== 'reflex_rush' && route.gameId !== 'perfect_second' && route.gameId !== 'maze_race' && route.gameId !== 'focus_rush' && route.gameId !== 'paint_mix' && route.gameId !== 'escape_the_ring' && route.gameId !== 'scissor_split' && (
           <PlayScreen
             ctx={ctx}
             sessionId={route.sessionId}
