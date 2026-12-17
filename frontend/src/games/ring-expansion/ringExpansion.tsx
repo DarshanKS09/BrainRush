@@ -1,344 +1,594 @@
-/** Ring Expansion - automated ring expansion simulation matching BrainRush visual style. */
+
+/** Ring Expansion - automated front-facing ring expansion simulation. */
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { playSound, useAudioScope, isMuted as isMutedRef, setMuted as setMutedRef, unlockAudio, type SoundName } from '../../audio';
-import type { WebAppContext } from '../../telegram';
+import {
+  playSound,
+  useAudioScope,
+  isMuted as isMutedRef,
+  setMuted as setMutedRef,
+  unlockAudio,
+  type SoundName,
+} from '../../audio';
 
-type RingExpansionPhase = 'idle' | 'emerging' | 'travelling' | 'expanding' | 'attached' | 'complete';
+type RingExpansionPhase =
+  | 'idle'
+  | 'emerging'
+  | 'travelling'
+  | 'expanding'
+  | 'attached'
+  | 'complete';
+
+const OUTER_RADIUS = 2.5;
+const OUTER_TUBE = 0.15;
+const SMALL_RADIUS = 0.2;
+const SMALL_TUBE = 0.08;
+const MAX_RINGS = 12;
+
+const EMERGE_DURATION = 1000;
+const TRAVEL_DURATION = 1500;
+const EXPAND_DURATION = 1000;
+const ATTACH_DELAY = 250;
 
 export function RingExpansionScreen({
-  ctx: _ctx,
   onExit,
 }: {
-  ctx: WebAppContext;
   onExit: () => void;
 }) {
   useAudioScope();
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const animationRef = useRef<number | null>(null);
-  const startTimeRef = useRef<number>(0);
+
   const phaseRef = useRef<RingExpansionPhase>('idle');
+  const phaseStartRef = useRef(0);
+
   const attachedCountRef = useRef(0);
   const currentAngleRef = useRef(0);
 
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+
+  const outerRingRef = useRef<THREE.Mesh | null>(null);
+  const smallRingRef = useRef<THREE.Mesh | null>(null);
+
+  const attachedRingsRef = useRef<THREE.Mesh[]>([]);
+
   const [phase, setPhase] = useState<RingExpansionPhase>('idle');
+  const [attachedCount, setAttachedCount] = useState(0);
   const [isMuted, setIsMutedState] = useState(() => isMutedRef());
   const [showSettings, setShowSettings] = useState(false);
   const [showStart, setShowStart] = useState(true);
 
-  const OUTER_RADIUS = 2.5;
-  const MAX_RINGS = 12;
-  const ANGLE_STEP = (Math.PI * 2) / MAX_RINGS;
-
-  // Three.js objects stored as refs so they're accessible outside useEffect
-  const outerRingRef = useRef<THREE.Mesh | null>(null);
-  const smallRingRef = useRef<THREE.Mesh | null>(null);
-  const sceneRef = useRef<THREE.Scene | null>(null);
-  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
-  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
-  const soundStateRef = useRef({
-    lastEmerge: 0,
-    lastTravel: 0,
-    lastContact: 0,
-    lastExpand: 0,
-    lastAttach: 0,
+  const soundTimersRef = useRef({
+    emerge: 0,
+    travel: 0,
+    expand: 0,
   });
 
-  // Audio state
-  const soundState = soundStateRef.current;
+  const setSimulationPhase = useCallback(
+    (next: RingExpansionPhase) => {
+      phaseRef.current = next;
+      setPhase(next);
+      phaseStartRef.current = performance.now();
+    },
+    [],
+  );
+
+  // --------------------------------------------------
+  // THREE.JS INITIALIZATION
+  // --------------------------------------------------
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    // Renderer
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: false,
+    });
+
+    renderer.setPixelRatio(
+      Math.min(window.devicePixelRatio || 1, 2),
+    );
+
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.25;
+    renderer.toneMappingExposure = 1.2;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+
     rendererRef.current = renderer;
 
-    // Scene
     const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#0a0e1a');
     sceneRef.current = scene;
-    // Dark matching Escape the Ring / Scissor Split
-    scene.background = new THREE.Color(0x0a0e1a);
 
-    // Camera
-    const camera = new THREE.PerspectiveCamera(50, canvas.clientWidth / canvas.clientHeight, 0.1, 100);
-    camera.position.set(0, 3, 8);
-    camera.lookAt(0, 0.5, 0);
+    const camera = new THREE.PerspectiveCamera(
+      45,
+      1,
+      0.1,
+      100,
+    );
+
+    camera.position.set(0, 0, 9);
+    camera.lookAt(0, 0, 0);
     cameraRef.current = camera;
+
     scene.add(camera);
 
-    // Lights - matching the reference games' mood
-    scene.add(new THREE.HemisphereLight(0xffffff, 0xf0f0f0, 1.2));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.5);
-    keyLight.position.set(-3, 6, 4);
+    // Lighting
+    scene.add(
+      new THREE.HemisphereLight(
+        0xffffff,
+        0x302050,
+        1.5,
+      ),
+    );
+
+    const keyLight = new THREE.DirectionalLight(
+      0xffffff,
+      2,
+    );
+
+    keyLight.position.set(-3, 5, 7);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.bias = -0.0002;
     scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0xffffff, 0.5);
-    rimLight.position.set(3, 5, -2);
+
+    const rimLight = new THREE.PointLight(
+      0x8b5cf6,
+      18,
+      12,
+    );
+
+    rimLight.position.set(0, 0, -2);
     scene.add(rimLight);
 
-    // --- Radial gradient glow (matching reference games) ---
-    const glowHelper = new THREE.Group();
-    scene.add(glowHelper);
-
-    const glowGeo = new THREE.SphereGeometry(0.5, 16, 16);
-    const glowMat = new THREE.MeshBasicMaterial({
-      color: 0x8b5cf6,
-      transparent: true,
-      opacity: 0.04,
-    });
-    const glowMesh = new THREE.Mesh(glowGeo, glowMat);
-    glowHelper.add(glowMesh);
-    // -----------------------------------------------------
-
-    // Outer ring (stationary, vertical, facing camera)
-    // rotation.x = 0 makes it stand vertically showing circular face
-    // rotation.z = 0 faces it directly at camera
-    const outerRing = new THREE.Mesh(
-      new THREE.TorusGeometry(OUTER_RADIUS, 0.15, 16, 64),
-      new THREE.MeshPhysicalMaterial({ color: 0xf0f0f0, roughness: 0.3, metalness: 0.2 })
+    // Background glow
+    const glow = new THREE.Mesh(
+      new THREE.CircleGeometry(3.7, 64),
+      new THREE.MeshBasicMaterial({
+        color: 0x8b5cf6,
+        transparent: true,
+        opacity: 0.055,
+        depthWrite: false,
+      }),
     );
-    outerRing.position.y = 0.5;
-    outerRing.rotation.x = 0;  // vertical - facing camera with circular face
-    outerRing.rotation.z = 0;   // face camera directly
-    outerRing.receiveShadow = true;
+
+    glow.position.z = -1.5;
+    scene.add(glow);
+
+    // Outer ring
+    const outerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(
+        OUTER_RADIUS,
+        OUTER_TUBE,
+        24,
+        128,
+      ),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xe9e9f2,
+        roughness: 0.28,
+        metalness: 0.35,
+        clearcoat: 0.8,
+      }),
+    );
+
+    outerRing.position.set(0, 0, 0);
     outerRing.castShadow = true;
+    outerRing.receiveShadow = true;
+
     scene.add(outerRing);
     outerRingRef.current = outerRing;
 
-    // Small ring at centre - same orientation as outer ring, facing camera
+    // Small ring
     const smallRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.2, 0.08, 8, 32),
-      new THREE.MeshPhysicalMaterial({ color: 0xff6b6b, roughness: 0.5, metalness: 0.3 })
+      new THREE.TorusGeometry(
+        SMALL_RADIUS,
+        SMALL_TUBE,
+        16,
+        48,
+      ),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xff6b6b,
+        roughness: 0.35,
+        metalness: 0.25,
+        clearcoat: 0.8,
+      }),
     );
-    smallRing.position.set(0, 0.5, 0);
+
+    smallRing.position.set(0, 0, 0.1);
     smallRing.visible = false;
-    smallRing.rotation.x = 0;
-    smallRing.rotation.z = 0;
     scene.add(smallRing);
     smallRingRef.current = smallRing;
 
-    // Animation loop
-    const loop = () => {
-      if (animationRef.current !== null) {
-        animationRef.current = requestAnimationFrame(loop);
-      }
-      const now = performance.now();
-      const elapsed = now - startTimeRef.current!;
+    // Responsive renderer
+    const resize = () => {
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
 
-      if (!startTimeRef.current) startTimeRef.current = now;
+      if (!width || !height) return;
 
-      // Camera - subtle gentle orbit matching reference game feel
-      const camera = cameraRef.current;
-      if (camera) {
-        camera.position.x += (0 - camera.position.x) * 0.03;
-        camera.position.y += (0.5 - camera.position.y) * 0.03;
-        camera.position.z += (6 - camera.position.z) * 0.03;
-        camera.lookAt(0, 0.5, 0);
-        renderer?.render(scene, camera);
-      }
+      renderer.setSize(width, height, false);
 
-      // Phase logic
-      const p = phaseRef.current;
-      if (p === 'idle') return;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
 
-      if (p === 'emerging') {
-        const prog = Math.min(1, elapsed / 1200);
-        // Small ring rises from centre
-        const sr = smallRingRef.current;
-        if (sr) {
-          sr.position.set(0, 0.5 + prog * 0.5, 0);
-          sr.rotation.z = prog * Math.PI / 2;
-        }
+      // Keep the entire ring visible on narrow screens.
+      const verticalFov = THREE.MathUtils.degToRad(
+        camera.fov,
+      );
 
-        if (now - soundState.lastEmerge > 200) {
-          playSound('emerge' as SoundName);
-          soundState.lastEmerge = now;
-        }
+      const visibleHeight =
+        2 * Math.tan(verticalFov / 2) * camera.position.z;
 
-        if (prog >= 1) {
-          phaseRef.current = 'travelling';
-          if (now - soundState.lastContact > 200) {
-            playSound('contact' as SoundName);
-            soundState.lastContact = now;
-          }
-        }
-      } else if (p === 'travelling') {
-        const travelProg = Math.min(1, elapsed / 1500);
-        const ring = smallRingRef.current;
-        if (ring) {
-          const targetX = Math.cos(currentAngleRef.current) * (OUTER_RADIUS - 0.3);
-          const targetZ = Math.sin(currentAngleRef.current) * (OUTER_RADIUS - 0.3);
-          ring.position.x += (targetX - ring.position.x) * 0.08 * travelProg;
-          ring.position.z += (targetZ - ring.position.z) * 0.08 * travelProg;
-          ring.position.y = 0.5;
-        }
+      const visibleWidth = visibleHeight * camera.aspect;
 
-        if (now - soundState.lastTravel > 100) {
-          playSound('travel' as SoundName);
-          soundState.lastTravel = now;
-        }
+      const requiredHeight = OUTER_RADIUS * 2.5;
+      const requiredWidth = OUTER_RADIUS * 2.5;
 
-        const sx = smallRingRef.current?.position.x ?? 0;
-        const sz = smallRingRef.current?.position.z ?? 0;
-        const dist = Math.sqrt(sx ** 2 + sz ** 2);
-        if (dist >= OUTER_RADIUS - 0.3) {
-          phaseRef.current = 'expanding';
-        }
-      } else if (p === 'expanding') {
-        const ring = smallRingRef.current;
-        if (ring) {
-          const growth = Math.min(1, elapsed / 1500) * 0.3;
-          ring.scale.set(1 + growth, 1 + growth, 1 + growth);
+      const requiredScale = Math.max(
+        requiredHeight / visibleHeight,
+        requiredWidth / visibleWidth,
+        1,
+      );
 
-          if (now - soundState.lastExpand > 150) {
-            playSound('expand' as SoundName);
-            soundState.lastExpand = now;
-          }
-
-          if (elapsed / 1500 >= 1) {
-            const clone = ring.clone();
-            clone.position.copy(ring.position);
-            clone.scale.copy(ring.scale);
-            clone.rotation.copy(ring.rotation);
-            clone.visible = true;
-            scene.add(clone);
-            attachedCountRef.current++;
-            setPhase('attached');
-
-            if (now - soundState.lastAttach > 200) {
-              playSound('attach' as SoundName);
-              soundState.lastAttach = now;
-            }
-
-            // Hide small ring and reset
-            const sr = smallRingRef.current;
-            if (sr) {
-              sr.visible = false;
-              sr.position.set(0, 0.5, 0);
-              sr.scale.set(1, 1, 1);
-              sr.rotation.set(0, 0, 0);
-            }
-
-            if (attachedCountRef.current >= MAX_RINGS) {
-              phaseRef.current = 'complete';
-            } else {
-              currentAngleRef.current += ANGLE_STEP;
-              phaseRef.current = 'emerging';
-              startTimeRef.current = now;
-            }
-          }
-        }
-      } else if (p === 'attached') {
-        if (now - startTimeRef.current! > 300) {
-          if (attachedCountRef.current >= MAX_RINGS) {
-            phaseRef.current = 'complete';
-          } else {
-            currentAngleRef.current += ANGLE_STEP;
-            phaseRef.current = 'emerging';
-            startTimeRef.current = now;
-          }
-        }
-      } else if (p === 'complete') {
-        // Rotate outer ring for final reveal - subtle match to reference games
-        const outerRing = outerRingRef.current;
-        if (outerRing) {
-          outerRing.rotation.y += 0.003;
-        }
-      }
+      camera.position.z = 9 * requiredScale;
+      camera.lookAt(0, 0, 0);
     };
 
-    animationRef.current = requestAnimationFrame(loop);
+    resize();
+
+    const resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(canvas);
+
+    // --------------------------------------------------
+    // ANIMATION LOOP
+    // --------------------------------------------------
+
+    let disposed = false;
+
+    const animate = (now: number) => {
+      if (disposed) return;
+
+      animationRef.current = requestAnimationFrame(animate);
+
+      const currentPhase = phaseRef.current;
+      const elapsed = now - phaseStartRef.current;
+
+      const small = smallRingRef.current;
+
+      if (currentPhase === 'emerging' && small) {
+        const progress = Math.min(
+          elapsed / EMERGE_DURATION,
+          1,
+        );
+
+        small.visible = true;
+
+        const eased = THREE.MathUtils.smoothstep(
+          progress,
+          0,
+          1,
+        );
+
+        small.position.set(
+          0,
+          0,
+          0.1,
+        );
+
+        small.scale.setScalar(0.2 + eased * 0.8);
+
+        if (now - soundTimersRef.current.emerge > 250) {
+          playSound('emerge' as SoundName);
+          soundTimersRef.current.emerge = now;
+        }
+
+        if (progress >= 1) {
+          small.scale.setScalar(1);
+          setSimulationPhase('travelling');
+        }
+      }
+
+      else if (currentPhase === 'travelling' && small) {
+        const progress = Math.min(
+          elapsed / TRAVEL_DURATION,
+          1,
+        );
+
+        const eased = THREE.MathUtils.smoothstep(
+          progress,
+          0,
+          1,
+        );
+
+        const targetRadius =
+          OUTER_RADIUS - OUTER_TUBE - SMALL_RADIUS;
+
+        const targetX =
+          Math.cos(currentAngleRef.current) * targetRadius;
+
+        const targetY =
+          Math.sin(currentAngleRef.current) * targetRadius;
+
+        small.position.set(
+          targetX * eased,
+          targetY * eased,
+          0.1,
+        );
+
+        if (now - soundTimersRef.current.travel > 350) {
+          playSound('travel' as SoundName);
+          soundTimersRef.current.travel = now;
+        }
+
+        if (progress >= 1) {
+          setSimulationPhase('expanding');
+        }
+      }
+
+      else if (currentPhase === 'expanding' && small) {
+        const progress = Math.min(
+          elapsed / EXPAND_DURATION,
+          1,
+        );
+
+        const eased = THREE.MathUtils.smoothstep(
+          progress,
+          0,
+          1,
+        );
+
+        // Grow progressively into the attachment size.
+        small.scale.setScalar(1 + eased * 0.25);
+
+        if (now - soundTimersRef.current.expand > 300) {
+          playSound('expand' as SoundName);
+          soundTimersRef.current.expand = now;
+        }
+
+        if (progress >= 1) {
+          // Keep the attached ring as a separate mesh.
+          const attached = small.clone();
+
+          attached.position.copy(small.position);
+          attached.scale.setScalar(1.25);
+          attached.rotation.copy(small.rotation);
+
+          scene.add(attached);
+          attachedRingsRef.current.push(attached);
+
+          attachedCountRef.current += 1;
+          setAttachedCount(attachedCountRef.current);
+
+          playSound('attach' as SoundName);
+
+          small.visible = false;
+          small.position.set(0, 0, 0.1);
+          small.scale.setScalar(1);
+
+          setSimulationPhase('attached');
+        }
+      }
+
+      else if (currentPhase === 'attached') {
+        if (elapsed >= ATTACH_DELAY) {
+          if (attachedCountRef.current >= MAX_RINGS) {
+            setSimulationPhase('complete');
+          } else {
+            currentAngleRef.current +=
+              (Math.PI * 2) / MAX_RINGS;
+
+            if (small) {
+              small.visible = true;
+              small.position.set(0, 0, 0.1);
+              small.scale.setScalar(0.2);
+            }
+
+            setSimulationPhase('emerging');
+          }
+        }
+      }
+
+      else if (currentPhase === 'complete') {
+        // Rotate around the viewing axis to preserve the front view.
+        const outer = outerRingRef.current;
+
+        if (outer) {
+          outer.rotation.z += 0.0015;
+        }
+
+        attachedRingsRef.current.forEach((ring) => {
+          ring.rotation.z += 0.0015;
+        });
+      }
+
+      // Always render, including while idle.
+      renderer.render(scene, camera);
+    };
+
+    animationRef.current = requestAnimationFrame(animate);
 
     return () => {
-      const id = animationRef.current;
-      if (id !== null) {
-        cancelAnimationFrame(id);
+      disposed = true;
+
+      if (animationRef.current !== null) {
+        cancelAnimationFrame(animationRef.current);
       }
-      rendererRef.current?.dispose();
-      sceneRef.current?.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          const m = obj.material;
-          if (Array.isArray(m)) m.forEach((x) => x.dispose());
-          else m.dispose();
+
+      resizeObserver.disconnect();
+
+      scene.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.geometry.dispose();
+
+          const material = object.material;
+
+          if (Array.isArray(material)) {
+            material.forEach((item) => item.dispose());
+          } else {
+            material.dispose();
+          }
         }
       });
+
+      renderer.dispose();
+
+      sceneRef.current = null;
+      cameraRef.current = null;
+      rendererRef.current = null;
+      outerRingRef.current = null;
+      smallRingRef.current = null;
+      attachedRingsRef.current = [];
+      animationRef.current = null;
     };
-  }, []);  // Empty deps - all state is initialized inside useEffect
+  }, [setSimulationPhase]);
+
+  // --------------------------------------------------
+  // START / RESET
+  // --------------------------------------------------
 
   const startSimulation = useCallback(() => {
-    setPhase('emerging');
-    phaseRef.current = 'emerging';
-    startTimeRef.current = performance.now();
-    setShowStart(false);
-    unlockAudio();
-  }, []);
+    const small = smallRingRef.current;
 
-  const resetSimulation = useCallback(() => {
-    setPhase('idle');
-    phaseRef.current = 'idle';
+    if (!small) return;
+
+    attachedRingsRef.current.forEach((ring) => {
+      sceneRef.current?.remove(ring);
+      ring.geometry.dispose();
+
+      const material = ring.material;
+
+      if (Array.isArray(material)) {
+        material.forEach((item) => item.dispose());
+      } else {
+        material.dispose();
+      }
+    });
+
+    attachedRingsRef.current = [];
+
     attachedCountRef.current = 0;
     currentAngleRef.current = 0;
-    if (animationRef.current !== null) {
-      cancelAnimationFrame(animationRef.current);
-      animationRef.current = null;
+
+    setAttachedCount(0);
+
+    const outer = outerRingRef.current;
+
+    if (outer) {
+      outer.rotation.set(0, 0, 0);
     }
-    const sr = smallRingRef.current;
-    if (sr) {
-      sr.visible = false;
-      sr.position.set(0, 0.5, 0);
-      sr.scale.set(1, 1, 1);
-      sr.rotation.set(0, 0, 0);
+
+    small.visible = true;
+    small.position.set(0, 0, 0.1);
+    small.scale.setScalar(0.2);
+
+    setShowStart(false);
+
+    unlockAudio();
+
+    setSimulationPhase('emerging');
+  }, [setSimulationPhase]);
+
+  const resetSimulation = useCallback(() => {
+    attachedRingsRef.current.forEach((ring) => {
+      sceneRef.current?.remove(ring);
+      ring.geometry.dispose();
+
+      const material = ring.material;
+
+      if (Array.isArray(material)) {
+        material.forEach((item) => item.dispose());
+      } else {
+        material.dispose();
+      }
+    });
+
+    attachedRingsRef.current = [];
+
+    attachedCountRef.current = 0;
+    currentAngleRef.current = 0;
+
+    setAttachedCount(0);
+
+    const small = smallRingRef.current;
+
+    if (small) {
+      small.visible = false;
+      small.position.set(0, 0, 0.1);
+      small.scale.setScalar(1);
     }
+
+    const outer = outerRingRef.current;
+
+    if (outer) {
+      outer.rotation.set(0, 0, 0);
+    }
+
+    setSimulationPhase('idle');
     setShowStart(true);
-  }, []);
+  }, [setSimulationPhase]);
+
+  // --------------------------------------------------
+  // AUDIO
+  // --------------------------------------------------
 
   const toggleMute = useCallback(() => {
     const next = !isMutedRef();
+
     setMutedRef(next);
     setIsMutedState(next);
-  }, [isMutedRef()]);
-
-  useEffect(() => {
-    // startSimulation is now triggered by user clicking Start
   }, []);
+
+  // --------------------------------------------------
+  // UI
+  // --------------------------------------------------
 
   return (
     <div
-      className="flex min-w-0 flex-col overflow-hidden"
-      style={{ height: 'calc(100dvh - 112px)', minHeight: 560, background: '#0a0e1a' }}
+      className="relative flex min-w-0 flex-col overflow-hidden"
+      style={{
+        height: 'calc(100dvh - 112px)',
+        minHeight: 560,
+        background: '#0a0e1a',
+      }}
     >
+      {/* Header */}
       <div
-        className="flex shrink-0 items-center justify-between px-3 py-2"
-        style={{ background: 'rgba(10,14,26,0.85)' }}
+        className="z-20 flex shrink-0 items-center justify-between px-3 py-2"
+        style={{
+          background: 'rgba(10,14,26,0.9)',
+          borderBottom: '1px solid rgba(139,92,246,0.15)',
+        }}
       >
         <button
-          onClick={() => { resetSimulation(); onExit(); }}
+          onClick={() => {
+            resetSimulation();
+            onExit();
+          }}
           className="rounded-xl bg-panel px-3 py-1.5 text-sm font-semibold text-slate-200 active:scale-95"
-          aria-label="Back to games"
         >
           ← Games
         </button>
-        <h1 className="text-lg font-black tracking-wide text-white">RING EXPANSION</h1>
+
+        <h1 className="text-lg font-black tracking-wide text-white">
+          RING EXPANSION
+        </h1>
+
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setShowSettings((v) => !v)}
-            className="rounded-xl bg-panel px-3 py-1.5 text-sm font-semibold text-slate-200 active:scale-95"
+            onClick={() => setShowSettings((value) => !value)}
+            className="rounded-xl bg-panel px-3 py-1.5 text-sm text-slate-200 active:scale-95"
             aria-label="Settings"
           >
             ⚙
           </button>
+
           <button
             onClick={toggleMute}
             className="rounded-xl bg-panel px-3 py-1.5 text-sm font-bold text-white active:scale-95"
@@ -349,38 +599,24 @@ export function RingExpansionScreen({
         </div>
       </div>
 
+      {/* Settings */}
       {showSettings && (
-        <div className="shrink-0 border-b border-slate-700 bg-slate-950/95 px-4 py-3 text-sm text-slate-300">
-          <p className="font-bold text-white">Sound</p>
-          <p className="mt-1">Sounds follow BrainRush volume and mute settings.</p>
+        <div className="z-20 shrink-0 border-b border-slate-700 bg-slate-950/95 px-4 py-3 text-sm text-slate-300">
+          <p className="font-bold text-white">Sound settings</p>
+
           <label className="mt-2 flex items-center gap-2">
             <input
               type="checkbox"
               checked={!isMuted}
               onChange={toggleMute}
-            /> Sound on
+            />
+            Sound on
           </label>
         </div>
       )}
 
-      {/* Start Simulation button - separate from the ring, always visible */}
-      {showStart && (
-        <div
-          className="relative min-h-[400px] w-full flex-1 overflow-hidden flex items-center justify-center"
-          onClick={startSimulation}
-        >
-          <div
-            className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/60 px-4 py-1.5 text-xs font-semibold text-slate-200"
-          >
-            Click ▶️ Start Simulation
-          </div>
-        </div>
-      )}
-
-      <div
-        className="relative min-h-[400px] w-full flex-1 overflow-hidden"
-        style={{ marginTop: showStart ? 0 : 8 }}
-      >
+      {/* Simulation area */}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
         <canvas
           ref={canvasRef}
           className="absolute inset-0 block h-full w-full"
@@ -388,27 +624,40 @@ export function RingExpansionScreen({
           aria-label="Ring expansion simulation"
         />
 
+        {/* Phase indicator */}
         {phase !== 'idle' && (
-          <div
-            className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-full bg-black/60 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-amber-200"
-          >
-            {phase}
+          <div className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-full border border-purple-400/20 bg-black/60 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-purple-200">
+            {phase === 'complete' ? 'Completed' : phase}
           </div>
         )}
 
+        {/* Ring counter */}
         {phase !== 'idle' && (
-          <div
-            className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 rounded-full bg-black/60 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-amber-200"
-          >
-            Ring {attachedCountRef.current}/{MAX_RINGS}
+          <div className="pointer-events-none absolute left-1/2 top-14 z-10 -translate-x-1/2 rounded-full bg-black/50 px-4 py-1.5 text-xs font-semibold text-slate-200">
+            Ring {attachedCount}/{MAX_RINGS}
           </div>
         )}
 
-        {phase === 'idle' && (
-          <div
-            className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/60 px-4 py-1.5 text-xs font-semibold text-slate-200"
-          >
-            Click ▶️ Start Simulation
+        {/* Start / Restart controls */}
+        {showStart && (
+          <div className="absolute inset-0 z-20 flex items-end justify-center pb-8">
+            <button
+              onClick={startSimulation}
+              className="rounded-xl border border-purple-300/30 bg-purple-600 px-8 py-3 font-bold text-white shadow-lg shadow-purple-900/30 transition active:scale-95"
+            >
+              ▶ Start Simulation
+            </button>
+          </div>
+        )}
+
+        {phase === 'complete' && (
+          <div className="absolute bottom-7 left-1/2 z-20 -translate-x-1/2">
+            <button
+              onClick={resetSimulation}
+              className="rounded-xl border border-purple-300/30 bg-purple-600 px-7 py-3 font-bold text-white shadow-lg active:scale-95"
+            >
+              ↻ Restart Simulation
+            </button>
           </div>
         )}
       </div>
