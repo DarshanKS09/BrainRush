@@ -452,7 +452,6 @@ export default function App() {
         {route.name === 'play' && route.gameId === 'ring_expansion' && (
           <RingExpansionPlayScreen
             key={route.sessionId}
-            ctx={ctx}
             onExit={() => setRoute({ name: 'games' })}
           />
         )}
