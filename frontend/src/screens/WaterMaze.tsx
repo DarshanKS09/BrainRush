@@ -37,30 +37,43 @@ function generateMaze(rows: number, cols: number): Cell[][] {
     cells.push(row);
   }
 
-  const visit = (r: number, c: number) => {
-    cells[r][c].waterLevel = 0;
-    const dirs = ['top', 'bottom', 'left', 'right'];
-    for (let i = dirs.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [dirs[i], dirs[j]] = [dirs[j], dirs[i]];
-    }
+  // Iterative DFS maze generation using an explicit stack and a visited set.
+  // (Recursive version caused "Maximum call stack size exceeded" because the
+  //  visited check relied on walls.top, which could still be true for an
+  //  already-visited cell, leading to infinite recursion.)
+  const visited = new Set<string>();
+  const stack: [number, number][] = [[0, 0]];
+  visited.add(cellKey(0, 0));
+
+  while (stack.length > 0) {
+    const [r, c] = stack[stack.length - 1];
+    // Pick a random unvisited neighbor
+    const dirs = shuffleArray(['top', 'bottom', 'left', 'right']);
+    let advanced = false;
     for (const d of dirs) {
       let nr = r, nc = c;
       if (d === 'top') nr--;
       else if (d === 'bottom') nr++;
       else if (d === 'left') nc--;
       else if (d === 'right') nc++;
-      if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && cells[nr][nc].walls.top) {
-        if (d === 'top') { cells[r][c].walls.top = false; cells[nr][nc].walls.bottom = false; }
-        else if (d === 'bottom') { cells[r][c].walls.bottom = false; cells[nr][nc].walls.top = false; }
-        else if (d === 'left') { cells[r][c].walls.left = false; cells[nr][nc].walls.right = false; }
-        else if (d === 'right') { cells[r][c].walls.right = false; cells[nr][nc].walls.left = false; }
-        visit(nr, nc);
-      }
+      if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
+      const nKey = cellKey(nr, nc);
+      if (visited.has(nKey)) continue;
+      // Carve passage
+      if (d === 'top') { cells[r][c].walls.top = false; cells[nr][nc].walls.bottom = false; }
+      else if (d === 'bottom') { cells[r][c].walls.bottom = false; cells[nr][nc].walls.top = false; }
+      else if (d === 'left') { cells[r][c].walls.left = false; cells[nr][nc].walls.right = false; }
+      else if (d === 'right') { cells[r][c].walls.right = false; cells[nr][nc].walls.left = false; }
+      visited.add(nKey);
+      stack.push([nr, nc]);
+      advanced = true;
+      break;
     }
-  };
-
-  visit(0, 0);
+    if (!advanced) {
+      // Dead end: backtrack
+      stack.pop();
+    }
+  }
   // exit cell: ensure opening down and right
   cells[rows - 1][cols - 1].walls.bottom = false;
   cells[rows - 1][cols - 1].walls.right = false;
@@ -101,7 +114,7 @@ export function WaterMazeScreen({ onExit }: { onExit: () => void }) {
     setWater({
       r: 0,
       c: 0,
-      stack: [[0, 0]],
+      stack: [],
       visited: new Set([cellKey(0, 0)]),
       cellState: new Map([[cellKey(0, 0), 'flowing']]),
       speed: SPEEDS.normal,
@@ -126,6 +139,11 @@ export function WaterMazeScreen({ onExit }: { onExit: () => void }) {
     const cell = maze[r]?.[c];
     if (!cell) return;
 
+    // Work on copies so we compute the entire next state before updating React.
+    const nextVisited = new Set(visited);
+    const nextCellState = new Map(cellState);
+    const nextStack: [number, number][] = [...stack];
+
     const dirs = [
       { dr: -1, dc: 0, key: 'top' },
       { dr: 1, dc: 0, key: 'bottom' },
@@ -136,6 +154,10 @@ export function WaterMazeScreen({ onExit }: { onExit: () => void }) {
     const shuffled = shuffleArray([...dirs]);
 
     let moved = false;
+    let isExit = false;
+    let nextR = r;
+    let nextC = c;
+
     for (const dir of shuffled) {
       const nr = r + dir.dr;
       const nc = c + dir.dc;
@@ -145,56 +167,59 @@ export function WaterMazeScreen({ onExit }: { onExit: () => void }) {
         dir.key === 'left' ? cell.walls.left : cell.walls.right;
       if (wall) continue;
       const nKey = cellKey(nr, nc);
-      if (visited.has(nKey)) continue; // already explored
+      if (nextVisited.has(nKey)) continue; // already explored
 
-      const isExit = nr === rows - 1 && nc === cols - 1;
-
-      visited.add(nKey);
-      cellState.set(nKey, 'flowing');
-      const newStack: [number, number][] = [...stack, [r, c]];
-      setWater({
-        ...water,
-        r: nr,
-        c: nc,
-        stack: newStack,
-        visited,
-        cellState,
-        isAtExit: isExit,
-      });
+      // Move to this neighbor
+      nextVisited.add(nKey);
+      nextCellState.set(nKey, 'flowing');
+      nextStack.push([r, c]);
+      nextR = nr;
+      nextC = nc;
+      isExit = nr === rows - 1 && nc === cols - 1;
+      // mark current cell as filled (water has left it)
+      nextCellState.set(cellKey(r, c), 'filled');
       moved = true;
-
-      if (isExit) {
-        setPhase('finished');
-        return;
-      }
-
       break;
     }
 
     if (!moved) {
-      if (stack.length === 0) {
+      if (nextStack.length === 0) {
+        // No more cells to explore
         setPhase('finished');
+        // Still update state to mark current filled
+        nextCellState.set(cellKey(r, c), 'filled');
+        setWater({
+          r,
+          c,
+          stack: nextStack,
+          visited: nextVisited,
+          cellState: nextCellState,
+          speed: SPEEDS[speed],
+          isAtExit: false,
+        });
         return;
       }
-      const prev = stack.pop()!;
-      const curKey = cellKey(r, c);
-      cellState.set(curKey, 'filled');
-      setWater({
-        ...water,
-        r: prev[0],
-        c: prev[1],
-        stack,
-        cellState,
-      });
-    } else {
-      const leftKey = cellKey(r, c);
-      cellState.set(leftKey, 'filled');
-      setWater({
-        ...water,
-        cellState,
-      });
+      const prev = nextStack.pop()!;
+      nextCellState.set(cellKey(r, c), 'filled');
+      nextR = prev[0];
+      nextC = prev[1];
     }
-  }, [water, maze, rows, cols]);
+
+    // Single state update per step
+    setWater({
+      r: nextR,
+      c: nextC,
+      stack: nextStack,
+      visited: nextVisited,
+      cellState: nextCellState,
+      speed: SPEEDS[speed],
+      isAtExit: isExit,
+    });
+
+    if (isExit) {
+      setPhase('finished');
+    }
+  }, [water, maze, rows, cols, speed]);
 
   // Play sound
   const playSound = useCallback((name: 'start' | 'water' | 'reverse' | 'win') => {
@@ -334,7 +359,7 @@ export function WaterMazeScreen({ onExit }: { onExit: () => void }) {
     setWater({
       r: 0,
       c: 0,
-      stack: [[0, 0]],
+      stack: [],
       visited: new Set([cellKey(0, 0)]),
       cellState: new Map([[cellKey(0, 0), 'flowing']]),
       speed: SPEEDS[speed],
