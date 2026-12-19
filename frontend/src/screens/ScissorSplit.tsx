@@ -111,6 +111,11 @@ export function ScissorSplitScreen({
   const timerEndAtRef = useRef(0);
   const timerRemainingRef = useRef(0);
 
+  // Visual split effects: cut line + particles that fade out after a cut.
+  type SplitParticle = { x: number; y: number; vx: number; vy: number };
+  type SplitEffect = { x: number; y: number; angle: number; color: string; start: number; particles: SplitParticle[] };
+  const splitEffectsRef = useRef<SplitEffect[]>([]);
+
   // Create one persistent audio context. Resume it after user interaction and
   // recover automatically if the browser suspends it after tab inactivity.
   const ensureSoundAudio = useCallback(async (): Promise<AudioContext | null> => {
@@ -460,6 +465,26 @@ export function ScissorSplitScreen({
             trapTime: 0,
           });
         }
+        // Create a visual split effect: cut line + particle burst + squash.
+        const effectParticles: SplitParticle[] = [];
+        for (let i = 0; i < 14; i++) {
+          const a = baseAngle + (Math.random() - 0.5) * 1.4;
+          const sp = 80 + Math.random() * 140;
+          effectParticles.push({
+            x: cutAt.x,
+            y: cutAt.y,
+            vx: Math.cos(a) * sp,
+            vy: Math.sin(a) * sp,
+          });
+        }
+        splitEffectsRef.current.push({
+          x: cutAt.x,
+          y: cutAt.y,
+          angle: baseAngle,
+          color: ball.color,
+          start: performance.now(),
+          particles: effectParticles,
+        });
         playGameSound('split');
         haptic('light');
         continue;
@@ -673,6 +698,49 @@ export function ScissorSplitScreen({
       c.strokeStyle = 'rgba(8, 12, 24, 0.95)';
       c.stroke();
     }
+
+    // Render active split effects (cut line + particles) with fade-out.
+    const nowMs = performance.now();
+    const effects = splitEffectsRef.current;
+    const kept: typeof effects = [];
+    for (const eff of effects) {
+      const age = (nowMs - eff.start) / 1000;
+      if (age > 0.55) continue;
+      kept.push(eff);
+      const fade = Math.max(0, 1 - age / 0.55);
+      c.save();
+      c.translate(cx, cy);
+      // Squash flash: an ellipse that shrinks over the first ~0.12s.
+      const squash = Math.max(0, 1 - age / 0.12);
+      if (squash > 0) {
+        c.globalAlpha = squash * 0.6;
+        c.fillStyle = eff.color;
+        c.beginPath();
+        c.ellipse(eff.x, eff.y, ballRadius * 1.6, ballRadius * 0.6, eff.angle, 0, Math.PI * 2);
+        c.fill();
+      }
+      // Cut line: grows then fades.
+      c.globalAlpha = fade * 0.9;
+      c.strokeStyle = '#ffffff';
+      c.lineWidth = 2.5;
+      c.beginPath();
+      const lineLen = ballRadius * 2.2 * Math.min(1, age / 0.05);
+      c.moveTo(eff.x - Math.cos(eff.angle) * lineLen, eff.y - Math.sin(eff.angle) * lineLen);
+      c.lineTo(eff.x + Math.cos(eff.angle) * lineLen, eff.y + Math.sin(eff.angle) * lineLen);
+      c.stroke();
+      // Particles.
+      c.globalAlpha = fade;
+      for (const p of eff.particles) {
+        const ppx = eff.x + p.vx * age;
+        const ppy = eff.y + p.vy * age + 0.5 * 200 * age * age; // slight gravity
+        c.fillStyle = eff.color;
+        c.beginPath();
+        c.arc(ppx, ppy, Math.max(1, 2.5 * fade), 0, Math.PI * 2);
+        c.fill();
+      }
+      c.restore();
+    }
+    splitEffectsRef.current = kept;
 
     const activeBallCount = ballsRef.current.length;
     c.fillStyle = '#e2e8f0';

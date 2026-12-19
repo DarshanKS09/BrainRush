@@ -84,7 +84,7 @@ export function evaluateBladeCut(
   bladeB: BladeSegment,
   params: BladeCutParams,
 ): BladeCutEvaluation {
-  const { ballRadius, bladeHalfWidth, bladeThickness, bladeLength } = params;
+  const { ballRadius, bladeHalfWidth, bladeThickness } = params;
   const contactLimit = ballRadius + bladeHalfWidth;
 
   const hitA = distanceToSegment(px, py, bladeA.ax, bladeA.ay, bladeA.bx, bladeA.by);
@@ -93,18 +93,16 @@ export function evaluateBladeCut(
   const touchesB = hitB.distance <= contactLimit;
 
   const hubRadius = hubRadiusForBladeThickness(bladeThickness);
-  const outerLimit = Math.max(hubRadius, bladeLength - bladeHalfWidth);
   const centerDistance = Math.hypot(px, py);
   const contactRadiusA = Math.hypot(hitA.x, hitA.y);
   const contactRadiusB = Math.hypot(hitB.x, hitB.y);
 
+  // inCutZone: ball center outside pivot hub, both contact points beyond hub.
+  // Blade tips are valid cutting surface — no upper-bound exclusion on contact radius.
   const inCutZone =
     centerDistance > hubRadius + ballRadius &&
-    centerDistance <= bladeLength &&
     contactRadiusA > hubRadius &&
-    contactRadiusA <= outerLimit &&
-    contactRadiusB > hubRadius &&
-    contactRadiusB <= outerLimit;
+    contactRadiusB > hubRadius;
 
   return {
     hitA,
