@@ -64,7 +64,15 @@ export function GamesScreen({
           playable: true,
           difficulties: [],
         };
-        const extraGames = [crushMaster, ringExpansion].filter(
+
+        const waterMaze: GameInfo = {
+          id: 'water_maze',
+          title: 'Water Maze',
+          description: 'Navigate water through a maze using DFS with backtracking.',
+          playable: true,
+          difficulties: [],
+        };
+        const extraGames = [crushMaster, ringExpansion, waterMaze].filter(
           (g) => !clientGames.some((x) => x.id === g.id),
         );
         setGames([...clientGames, ...extraGames]);
@@ -85,7 +93,11 @@ export function GamesScreen({
     try {
       playSound('start');
       // Client-only games (no server session): open directly.
-      if (selected.id === 'crush_master' || selected.id === 'ring_expansion') {
+      if (
+        selected.id === 'crush_master' ||
+        selected.id === 'ring_expansion' ||
+        selected.id === 'water_maze'
+      ) {
         haptic('success');
         onStart(selected.id, `local-${selected.id}`);
         return;

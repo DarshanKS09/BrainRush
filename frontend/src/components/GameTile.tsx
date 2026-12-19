@@ -125,6 +125,16 @@ function EscapeTheRingIcon({ className }: IconProps) {
   );
 }
 
+function WaterMazeIcon({ className }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3c2.5 2.5 4 5 4 7.5a4 4 0 0 0-8 0C8 8 6 6.5 6 4v2h8v-2zM12 22c-3.3 0-6.3-1.4-8.5-3.5L5 7l7-5 5 10z"/>
+      <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+    </svg>
+  );
+}
+
+
 function CrushMasterIcon({ className }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -135,7 +145,6 @@ function CrushMasterIcon({ className }: IconProps) {
     </svg>
   );
 }
-
 
 
 function ScissorsIcon({ className }: IconProps) {
@@ -160,6 +169,7 @@ const GAME_ICONS: Record<string, React.ComponentType<IconProps>> = {
   paint_mix: PaintMixIcon,
   escape_the_ring: EscapeTheRingIcon,
   crush_master: CrushMasterIcon,
+  water_maze: WaterMazeIcon,
   };
 
 function DefaultIcon({ className }: IconProps) {
