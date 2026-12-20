@@ -65,10 +65,6 @@ const COLOR_PRESETS = [
 const MAX_BALLS = 5000;
 const CUT_COOLDOWN_SECONDS = 0.08;
 
-// Both blades must contact the ball within this time window.
-// This avoids missing a real cut because contacts happened between samples.
-const CUT_CONTACT_WINDOW_SECONDS = 0.055;
-
 function makeIdleBall(color: string): Ball {
   return {
     x: 0,
@@ -557,19 +553,6 @@ export function ScissorSplitScreen({
           ),
         );
 
-        type BladeHit = {
-          t: number;
-          blade: BladeSegment;
-          hit: ReturnType<typeof distanceToSegment>;
-        };
-
-        type PairContacts = {
-          a: BladeHit | null;
-          b: BladeHit | null;
-        };
-
-        const pairContacts = new Map<number, PairContacts>();
-
         let bladeCollision: {
           x: number;
           y: number;
@@ -637,7 +620,6 @@ export function ScissorSplitScreen({
               hitB,
               touchesA,
               touchesB,
-              inCutZone,
             } = evaluation;
 
             // Keep normal single-blade collisions for bouncing.
@@ -675,99 +657,20 @@ export function ScissorSplitScreen({
               };
             }
 
-            // A cut is only possible outside the central pivot.
-            // evaluateBladeCut checks the hub exclusion for both blade
-            // contact points. It does not exclude the tips or middle.
-            if (
-              ball.cutCooldown <= 0 &&
-              inCutZone &&
-              (touchesA || touchesB)
-            ) {
-              let contacts = pairContacts.get(pair);
-
-              if (!contacts) {
-                contacts = {
-                  a: null,
-                  b: null,
-                };
-
-                pairContacts.set(pair, contacts);
-              }
-
-              const currentA: BladeHit = {
+            // Split only when BOTH blades of this exact pair touch the
+            // ball at this exact swept sample. Never combine contacts from
+            // different frames/samples: that caused missed cuts and false
+            // pivot-adjacent detections.
+            if (ball.cutCooldown <= 0 && evaluation.isCut) {
+              cutAt = {
+                x: (hitA.x + hitB.x) / 2,
+                y: (hitA.y + hitB.y) / 2,
+                bladeA,
+                bladeB,
                 t,
-                blade: bladeA,
-                hit: hitA,
               };
 
-              const currentB: BladeHit = {
-                t,
-                blade: bladeB,
-                hit: hitB,
-              };
-
-              if (touchesA) {
-                contacts.a = currentA;
-              }
-
-              if (touchesB) {
-                contacts.b = currentB;
-              }
-
-              // Both contacts must belong to the same scissor pair
-              // and happen close together in the same closing movement.
-              if (contacts.a && contacts.b) {
-                const contactTimeDifference =
-                  Math.abs(contacts.a.t - contacts.b.t) *
-                  simDt;
-
-                if (
-                  contactTimeDifference <=
-                  CUT_CONTACT_WINDOW_SECONDS
-                ) {
-                  // Recheck the hub exclusion using the recorded
-                  // contact locations, not just the current sample.
-                  const centerDistance = Math.hypot(px, py);
-
-                  const hubRadius = Math.max(
-                    7,
-                    s.bladeThickness * 0.62,
-                  );
-
-                  const contactRadiusA = Math.hypot(
-                    contacts.a.hit.x,
-                    contacts.a.hit.y,
-                  );
-
-                  const contactRadiusB = Math.hypot(
-                    contacts.b.hit.x,
-                    contacts.b.hit.y,
-                  );
-
-                  const outsideHub =
-                    centerDistance > hubRadius + ballRadius &&
-                    contactRadiusA > hubRadius &&
-                    contactRadiusB > hubRadius;
-
-                  if (outsideHub) {
-                    cutAt = {
-                      x:
-                        (contacts.a.hit.x +
-                          contacts.b.hit.x) /
-                        2,
-                      y:
-                        (contacts.a.hit.y +
-                          contacts.b.hit.y) /
-                        2,
-                      bladeA: contacts.a.blade,
-                      bladeB: contacts.b.blade,
-                      t,
-                    };
-
-                    break;
-                  }
-                }
-              }
+              break;
             }
           }
         }
@@ -1731,9 +1634,9 @@ export function ScissorSplitScreen({
                   }
                   aria-label={`Ball colour ${color}`}
                   className={`h-7 w-7 rounded-full border-2 transition-transform active:scale-90 ${settings.ballColor.toLowerCase() ===
-                      color.toLowerCase()
-                      ? 'border-white scale-110'
-                      : 'border-transparent'
+                    color.toLowerCase()
+                    ? 'border-white scale-110'
+                    : 'border-transparent'
                     }`}
                   style={{ background: color }}
                 />
@@ -1840,8 +1743,8 @@ export function ScissorSplitScreen({
               }
               aria-pressed={settings.timerEnabled}
               className={`rounded-xl px-3 py-1.5 text-xs font-bold active:scale-95 ${settings.timerEnabled
-                  ? 'bg-neon-cyan text-navy'
-                  : 'bg-slate-700 text-slate-200'
+                ? 'bg-neon-cyan text-navy'
+                : 'bg-slate-700 text-slate-200'
                 }`}
             >
               {settings.timerEnabled ? 'ON' : 'OFF'}
