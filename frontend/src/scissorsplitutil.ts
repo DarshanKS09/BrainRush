@@ -142,8 +142,10 @@ export function evaluateBladeCut(
   const hubRadius = hubRadiusForBladeThickness(bladeThickness);
   const centerDistance = Math.hypot(px, py);
 
-  // The whole ball must be outside the pivot cap. The segment tests above
-  // include every point from each blade's base to its tip.
+  // Exclude only the central pivot sphere. Do not require the closest
+  // point on BOTH blades to be outside the hub: when a ball touches the
+  // middle of blade A, blade B's closest point can naturally be the pivot.
+  // That old extra condition incorrectly rejected valid middle-blade cuts.
   const inCutZone = centerDistance > hubRadius + ballRadius;
 
   return {

@@ -64,6 +64,7 @@ const COLOR_PRESETS = [
 
 const MAX_BALLS = 5000;
 const CUT_COOLDOWN_SECONDS = 0.08;
+const CUT_CONTACT_WINDOW_SECONDS = 0.055;
 
 function makeIdleBall(color: string): Ball {
   return {
@@ -571,6 +572,24 @@ export function ScissorSplitScreen({
           t: number;
         } | null = null;
 
+        type BladeContact = {
+          t: number;
+          x: number;
+          y: number;
+          blade: BladeSegment;
+          hit: ReturnType<typeof distanceToSegment>;
+        };
+
+        type PairContacts = {
+          a: BladeContact | null;
+          b: BladeContact | null;
+        };
+
+        // Contacts are remembered only during this single frame's swept
+        // movement. This handles the two moving blades reaching the ball on
+        // adjacent sub-samples without combining unrelated old collisions.
+        const pairContacts = new Map<number, PairContacts>();
+
         // Sweep the ball through the frame and test each pair separately.
         for (
           let sample = 1;
@@ -657,20 +676,67 @@ export function ScissorSplitScreen({
               };
             }
 
-            // Split only when BOTH blades of this exact pair touch the
-            // ball at this exact swept sample. Never combine contacts from
-            // different frames/samples: that caused missed cuts and false
-            // pivot-adjacent detections.
-            if (ball.cutCooldown <= 0 && evaluation.isCut) {
-              cutAt = {
-                x: (hitA.x + hitB.x) / 2,
-                y: (hitA.y + hitB.y) / 2,
-                bladeA,
-                bladeB,
-                t,
+            // A cut requires both blades of the SAME pair to touch the
+            // ball within a tiny interval during this frame's swept test.
+            // The contact test covers the complete blade segment, so middle
+            // and inner sections count just like the tips. The utility's
+            // inCutZone checks only the ball's distance from the pivot; it
+            // must NOT reject a valid contact because the OTHER blade's
+            // closest point happens to be near the pivot.
+            if (ball.cutCooldown <= 0 && evaluation.inCutZone) {
+              const contacts = pairContacts.get(pair) ?? {
+                a: null,
+                b: null,
               };
 
-              break;
+              if (touchesA) {
+                contacts.a = {
+                  t,
+                  x: px,
+                  y: py,
+                  blade: bladeA,
+                  hit: hitA,
+                };
+              }
+
+              if (touchesB) {
+                contacts.b = {
+                  t,
+                  x: px,
+                  y: py,
+                  blade: bladeB,
+                  hit: hitB,
+                };
+              }
+
+              pairContacts.set(pair, contacts);
+
+              const contactA = contacts.a;
+              const contactB = contacts.b;
+
+              if (contactA && contactB) {
+                const contactTime =
+                  Math.abs(contactA.t - contactB.t) * simDt;
+                const ballTravelBetweenContacts = Math.hypot(
+                  contactA.x - contactB.x,
+                  contactA.y - contactB.y,
+                );
+
+                if (
+                  contactTime <= CUT_CONTACT_WINDOW_SECONDS &&
+                  ballTravelBetweenContacts <= contactLimit * 2
+                ) {
+                  cutAt = {
+                    x: (contactA.hit.x + contactB.hit.x) / 2,
+                    y: (contactA.hit.y + contactB.hit.y) / 2,
+                    bladeA: contactA.blade,
+                    bladeB: contactB.blade,
+                    t: Math.max(contactA.t, contactB.t),
+                  };
+
+                  break;
+                }
+              }
             }
           }
         }
